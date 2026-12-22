@@ -1,0 +1,194 @@
+'use strict';
+const $=id=>document.getElementById(id);
+const keys=['artist','order_id','voted_at','vote_count','total_after_vote'];
+const base=new URL('./ocr/',location.href).href;
+let jobs=[],selected=null,previewUrl=null,busy=false,nextId=1;
+const stateLabel={pending:'Chờ quét',running:'Đang quét',done:'Đã quét',error:'Lỗi quét'};
+const saveLabels={saved:'Đã lưu · +5 vote',review:'Chờ leader duyệt',upload_pending:'Lỗi tải ảnh · thử lại',approved:'Đã duyệt +5',rejected:'Từ chối',invalid:'Cần sửa dữ liệu'};
+const settled=j=>['saved','review','upload_pending','approved','rejected'].includes(j.saveStatus);
+const canSave=j=>j.saveStatus==='upload_pending'||(['done','error'].includes(j.state)&&!settled(j)&&j.saveStatus!=='invalid');
+const duplicateLabel={unique:'Không trùng',first:'Bản đầu · có trùng',duplicate:'Trùng mã',missing:'Cần kiểm tra mã'};
+let dupAnalysis=VoteDuplicates.analyze([]);
+function labelFor(job){const d=dupAnalysis.byId.get(job.id);return d&&duplicateLabel[d.status];}
+function jobalreadyDuplicate(job){return ['review','upload_pending','approved','rejected'].includes(job.saveStatus);}
+function visibleJob(job){const f=$('duplicateFilter').value,d=dupAnalysis.byId.get(job.id);return f==='all'||(f==='global'&&jobalreadyDuplicate(job))||(f==='duplicate'&&['first','duplicate'].includes(d?.status))||f===d?.status;}
+function duplicateHint(d){return d?.status==='duplicate'?'Trùng với '+d.firstName+' ('+d.groupSize+' ảnh cùng mã).':d?.status==='first'?'Mã này xuất hiện trong '+d.groupSize+' ảnh. Đây là bản đầu trong danh sách.':d?.status==='missing'?'Không đọc được mã đơn hợp lệ. Hãy đối chiếu và sửa mã.':d?.status==='unique'?'Chưa tìm thấy ảnh khác có cùng mã trong danh sách.':'';}
+
+function displayProgress(n,message){const p=Math.max(Number($('progress').value)||0,Math.min(100,n));$('progress').value=p;$('percent').textContent=Math.round(p)+'%';$('status').textContent=message;}
+function showError(message){$('err').textContent=message;$('err').hidden=!message;}
+function setBusy(value){busy=value;window.VotePortal.setBusy(value);for(const id of ['file','browse','replace','remove','clear','lang'])$(id).disabled=value;$('scan').disabled=value||!jobs.length;$('scan').textContent=value?'Đang quét…': 'Quét tất cả';}
+function selectedJob(){return jobs.find(job=>job.id===selected)||null;}
+function render(){
+ dupAnalysis=VoteDuplicates.analyze(jobs);
+ $('uniqueCount').textContent=dupAnalysis.unique;$('dupCount').textContent=dupAnalysis.duplicates;$('missingCount').textContent=dupAnalysis.missing;
+ const job=selectedJob(),done=jobs.filter(j=>j.state==='done'),failed=jobs.filter(j=>j.state==='error').length;
+ $('drop').hidden=!!jobs.length;$('preview').hidden=!jobs.length;$('clear').hidden=!jobs.length;$('batchPanel').hidden=!jobs.length;
+ $('fileCount').textContent=jobs.length+' ảnh';$('summary').textContent=done.length+'/'+jobs.length+' ảnh đã quét'+(failed?' · '+failed+' ảnh lỗi':'');
+ $('copyAll').disabled=!done.length||busy;$('saveAll').disabled=busy||!jobs.some(canSave);
+ $('queue').replaceChildren();$('batchRows').replaceChildren();
+ for(const j of jobs){
+  const button=document.createElement('button');button.type='button';button.className='queue-item';button.setAttribute('aria-pressed',j.id===selected);
+  const title=document.createElement('span');title.textContent=j.file.name;title.title=j.file.name;
+  const status=document.createElement('span');status.className='queue-status '+j.state;status.textContent=labelFor(j)||stateLabel[j.state];if(dupAnalysis.byId.get(j.id))status.classList.add('check-'+dupAnalysis.byId.get(j.id).status);button.append(title,status);button.onclick=()=>select(j.id);$('queue').append(button);
+  if(!visibleJob(j))continue;
+  const d=dupAnalysis.byId.get(j.id);
+  const tr=document.createElement('tr');if(j.id===selected)tr.classList.add('selected');if(d?.status==='duplicate'||d?.status==='first')tr.classList.add('duplicate-row');
+  const name=document.createElement('td');const link=document.createElement('button');link.type='button';link.className='file-link';link.textContent=j.file.name;link.onclick=()=>select(j.id);name.append(link);tr.append(name);
+  for(const key of ['artist','order_id','vote_count','total_after_vote']){const td=document.createElement('td');td.textContent=j.result?.[key]??'—';tr.append(td);}
+  const sc=document.createElement('td');const pill=document.createElement('span');pill.className='pill '+(j.state==='done'?'ok':j.state==='error'?'warn':'');pill.textContent=stateLabel[j.state];sc.append(pill);tr.append(sc);
+  const dupCell=document.createElement('td');const badge=document.createElement('span');badge.className='pill check-'+(d?.status||'pending');badge.textContent=d?duplicateLabel[d.status]:'—';dupCell.append(badge);
+  if(d?.status==='duplicate'||d?.status==='first'){const hint=document.createElement('small');hint.className='dup-hint';hint.textContent=d.status==='duplicate'?'Trùng với '+d.firstName:d.groupSize+' ảnh cùng mã';dupCell.append(hint);}
+  tr.append(dupCell);
+  const savedCell=document.createElement('td'),savedBadge=document.createElement('span');savedBadge.className='pill save-'+(j.saveStatus||'pending');savedBadge.textContent=saveLabels[j.saveStatus]||(['done','error'].includes(j.state)?'Chưa lưu':'—');savedCell.append(savedBadge);if(j.reviewReason){const h=document.createElement('small');h.className='dup-hint';h.textContent=j.reviewReason==='duplicate'?'Trùng mã trên hệ thống':'OCR lỗi / thiếu thông tin';savedCell.append(h);}tr.append(savedCell);
+  $('batchRows').append(tr);
+ }
+ if(!$('batchRows').children.length&&jobs.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=8;td.textContent='Không có ảnh phù hợp với bộ lọc.';tr.append(td);$('batchRows').append(tr);}
+ $('scan').disabled=busy||!jobs.some(j=>!settled(j));
+ renderDetails(job);
+}
+function renderDetails(job){
+ const result=job?.result||null;
+ $('detailName').textContent=job?job.file.name:'Chọn ảnh trong danh sách để xem chi tiết.';
+ $('confidence').textContent=Number.isFinite(job?.confidence)?Math.round(job.confidence)+'%':'—';
+ $('elapsed').textContent=Number.isFinite(job?.elapsed)?job.elapsed.toFixed(2)+' s':'—';
+ $('resultStatus').textContent=job?stateLabel[job.state]:'Chưa quét';
+ if(job?.state==='done')$('resultStatus').textContent=keys.filter(k=>result[k]!=null).length+'/5 trường';
+ $('resultStatus').className='pill '+(job?.state==='done'?'ok':job?.state==='error'?'warn':'');
+ $('proofNote').hidden=!(job?.state==='done'||job?.state==='error');
+ if(job?.state==='error')$('proofNote').textContent='Không thể quét ảnh này: '+job.error;
+ else if(result)$('proofNote').textContent=job.success?'Đã nhận diện dòng “Thanh toán thành công”. Đây chỉ là kết quả đọc ảnh, không phải xác thực giao dịch.':'Chưa nhận diện được dòng xác nhận thanh toán thành công.';
+ const duplicate=job?dupAnalysis.byId.get(job.id):null;
+ $('duplicateDetail').hidden=!duplicate;$('duplicateDetail').className='duplicate-detail check-'+(duplicate?.status||'pending');$('duplicateDetail').textContent=duplicate?duplicateHint(duplicate):'';
+ $('idNote').hidden=!result?.order_id;$('idNote').textContent='Đối chiếu kỹ mã đơn hàng (phân biệt hoa/thường).'+(job?.refined!=null?' Độ tin cậy đọc lại: '+Math.round(job.refined)+'%.':'');
+ $('timeNote').hidden=!result||!!result.voted_at;
+ for(const k of keys){$(k).value=result?.[k]??'';$(k).disabled=!result||busy||settled(job);}
+ $('raw').textContent=job?.raw?.trim()||(job?.state==='done'?'Không nhận diện được văn bản.':'Kết quả văn bản sẽ xuất hiện sau khi quét.');
+ $('json').textContent=result?JSON.stringify(result,null,2):'{}';$('copy').disabled=!result;
+ $('filename').textContent=job?job.file.name+' · '+(job.file.size/1024).toFixed(0)+' KB':'';
+}
+function select(id){
+ const job=jobs.find(j=>j.id===id);if(!job)return;
+ if(selected!==id||!previewUrl){if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(job.file);$('image').src=previewUrl;}
+ selected=id;$('copyStatus').textContent='';render();
+}
+function choose(files){
+ if(busy)return;
+ let added=0,rejected=0;
+ for(const file of files){if((!file.type.startsWith('image/')&&!/\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(file.name))||file.size>25*1024*1024){rejected++;continue;}jobs.push({id:nextId++,requestId:crypto.randomUUID(),file,state:'pending'});added++;}
+ showError(rejected?rejected+' tệp không hợp lệ hoặc vượt quá 25 MB.':'');
+ if(added){if(!selectedJob())select(jobs[0].id);else render();$('progressWrap').hidden=true;}
+}
+function removeSelected(){
+ if(busy)return;const job=selectedJob();if(!job)return;
+ if(job.saveStatus==='upload_pending'&&!window.confirm('Ảnh chưa tải lên được. Bỏ ảnh sẽ khiến leader chưa có ảnh để kiểm tra. Bạn có muốn tiếp tục?'))return;
+ const i=jobs.indexOf(job);jobs.splice(i,1);if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;selected=null;$('image').removeAttribute('src');
+ if(jobs.length)select(jobs[Math.min(i,jobs.length-1)].id);else clear();
+ $('progressWrap').hidden=true;
+}
+function clear(){
+ if(busy)return;if(jobs.some(j=>j.saveStatus==='upload_pending')&&!window.confirm('Có ảnh đang chờ tải lên để leader duyệt. Bạn vẫn muốn bỏ danh sách?'))return; if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;selected=null;jobs=[];$('duplicateFilter').value='all';$('image').removeAttribute('src');$('file').value='';
+ $('progressWrap').hidden=true;$('progress').value=0;$('copyStatus').textContent=$('batchCopyStatus').textContent='';showError('');$('saveMessage').textContent='Đối chiếu mã trước khi lưu. Proof hợp lệ +5 vote; ảnh trùng/lỗi chuyển leader duyệt.';$('saveMessage').className='save-message';render();
+}
+$('browse').onclick=e=>{e.stopPropagation();if(!busy)$('file').click()};
+$('drop').onclick=()=>{if(!busy)$('file').click()};$('drop').onkeydown=e=>{if(e.target===$('drop')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(!busy)$('file').click()}};
+$('replace').onclick=()=>{if(!busy)$('file').click()};$('clear').onclick=clear;$('remove').onclick=removeSelected;
+$('file').onchange=e=>{choose(e.target.files);e.target.value=''};
+for(const el of [$('drop'),$('preview')]){
+ el.ondragover=e=>{e.preventDefault();if(!busy)el.classList.add('drag')};
+ el.ondragleave=()=>el.classList.remove('drag');
+ el.ondrop=e=>{e.preventDefault();el.classList.remove('drag');choose(e.dataTransfer.files)};
+}
+window.addEventListener('dragover',e=>e.preventDefault());window.addEventListener('drop',e=>e.preventDefault());
+for(const k of keys)$(k).addEventListener('change',()=>{const job=selectedJob();if(!job?.result||busy||settled(job))return;const v=$(k).value.trim();job.result[k]=v?(['vote_count','total_after_vote'].includes(k)?(/^\d+$/.test(v)?Number(v):null):v):null;delete job.saveStatus;render();});
+$('duplicateFilter').onchange=render;
+function tab(json){$('tabJson').setAttribute('aria-selected',json);$('tabText').setAttribute('aria-selected',!json);$('json').hidden=!json;$('raw').hidden=json;}
+$('tabText').onclick=()=>tab(false);$('tabJson').onclick=()=>tab(true);
+async function copyText(text,statusId){
+ try{await navigator.clipboard.writeText(text);$(statusId).textContent='Đã sao chép JSON.';}
+ catch{const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();const ok=document.execCommand('copy');area.remove();$(statusId).textContent=ok?'Đã sao chép JSON.':'Không thể sao chép. Vui lòng kiểm tra quyền clipboard.';}
+}
+$('copy').onclick=()=>{const job=selectedJob();if(job?.result)copyText(JSON.stringify(job.result,null,2),'copyStatus')};
+$('saveAll').onclick=async()=>{
+ if(busy)return;const targets=jobs.filter(canSave);if(!targets.length)return;
+ setBusy(true);$('scan').textContent='Đang lưu…';$('saveMessage').className='save-message';$('saveMessage').textContent='Đang gửi '+targets.length+' kết quả…';render();
+ const counts={saved:0,review:0,upload_pending:0,invalid:0};
+ async function upload(job){
+   try{await window.VotePortal.uploadReview(job.reviewId,job.file);job.saveStatus='review';counts.review++;}
+   catch(e){job.saveStatus='upload_pending';job.uploadError=e.message;counts.upload_pending++;}
+   render();
+ }
+ try{
+  for(const j of targets.filter(j=>j.saveStatus==='upload_pending'&&j.reviewId))await upload(j);
+  const fresh=targets.filter(j=>!j.reviewId);
+  for(let from=0;from<fresh.length;from+=100){
+   const part=fresh.slice(from,from+100);
+   const payload=part.map(j=>({client_id:String(j.id),request_id:j.requestId,...(j.result||{}),confidence:Number.isFinite(j.confidence)?Math.round(j.confidence*100)/100:null,payment_success:j.success===true}));
+   const returned=await window.VotePortal.submit(payload);
+   for(const r of returned){
+    const j=part.find(x=>String(x.id)===r.client_id);if(!j)continue;
+    if(r.status==='saved'){j.saveStatus='saved';counts.saved++;}
+    else if(r.status==='review'){j.reviewId=r.review_id;j.reviewReason=r.reason;if(r.image_ready){j.saveStatus='review';counts.review++;}else{j.saveStatus='upload_pending';await upload(j);}}
+    else if(['approved','rejected'].includes(r.status)){j.saveStatus=r.status;j.reviewId=r.review_id;j.reviewReason=r.reason;}
+    else{j.saveStatus='invalid';counts.invalid++;}
+   }
+   render();
+  }
+  $('saveMessage').className='save-message '+(counts.upload_pending?'failure':'success');$('saveMessage').textContent=counts.saved+' proof xác nhận lưu · '+counts.review+' ảnh chờ duyệt · '+counts.upload_pending+' ảnh chưa tải xong (nhấn Lưu kết quả để thử lại) · '+counts.invalid+' dữ liệu lỗi.';
+ }catch(e){$('saveMessage').className='save-message failure';$('saveMessage').textContent='Đã xác nhận '+counts.saved+' proof lưu trước khi gặp lỗi: '+e.message+' Các kết quả chưa xác nhận có thể thử lại an toàn.';}
+ finally{setBusy(false);render();}
+};
+$('copyAll').onclick=()=>copyText(JSON.stringify(jobs.filter(j=>j.state==='done').map(j=>({filename:j.file.name,...j.result,ocr_confidence:j.confidence,save_status:j.saveStatus||'pending',duplicate_status:dupAnalysis.byId.get(j.id)?.status??null,duplicate_of:dupAnalysis.byId.get(j.id)?.status==='duplicate'?dupAnalysis.byId.get(j.id).firstName:null})),null,2),'batchCopyStatus');
+const languageLabels={'loading tesseract core':'Đang nạp OCR','initializing tesseract':'Đang khởi tạo OCR','loading language traineddata':'Đang nạp ngôn ngữ','initializing api':'Đang khởi tạo nhận diện','recognizing text':'Đang nhận diện ký tự'};
+function linesOf(data){return (data.blocks||[]).flatMap(b=>(b.paragraphs||[]).flatMap(p=>p.lines||[]));}
+function idCrop(image,line){
+ const b=line.bbox;
+ const x=Math.max(0,Math.round(b.x0+(b.x1-b.x0)*0.58)-4), y=Math.max(0,b.y0-9);
+ const w=Math.min(image.naturalWidth-x,b.x1-x+14),h=Math.min(image.naturalHeight-y,b.y1-y+8);
+ const c=document.createElement('canvas'),s=4;c.width=w*s+20;c.height=h*s+20;
+ const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(image,x,y,w,h,10,10,w*s,h*s);return c;
+}
+async function scanJob(worker,job,onDetail){
+ const start=performance.now(),url=URL.createObjectURL(job.file);let refined=null;
+ const image=new Image();image.src=url;
+ try{
+  await image.decode();
+  await worker.setParameters({tessedit_pageseg_mode:3,tessedit_char_whitelist:''});
+  const {data}=await worker.recognize(job.file,{}, {text:true,blocks:true});
+  const parsed=VoteExtract.extract(data.text),result=parsed.result;
+  const orderLine=linesOf(data).find(l=>/ma\s*(?:don\s*hang|giao\s*dich)|order\s*(?:id|number|code)/i.test(VoteExtract.fold(l.text)));
+  if(orderLine&&orderLine.bbox&&(orderLine.bbox.x1-orderLine.bbox.x0)>100&&result.order_id){
+   onDetail();
+   try{
+    await worker.setParameters({tessedit_pageseg_mode:7,tessedit_char_whitelist:'#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'});
+    const {data:idData}=await worker.recognize(idCrop(image,orderLine));
+    const candidate=idData.text.trim().match(/^#?[A-Za-z0-9_-]{6,}$/)?.[0];
+    if(candidate && Math.abs(candidate.length-result.order_id.length)<=1){result.order_id=candidate;refined=idData.confidence;}
+   }catch(e){console.warn('Không thể đọc lại mã đơn hàng:',e);}
+  }
+  Object.assign(job,{state:'done',result,raw:data.text,confidence:data.confidence,elapsed:(performance.now()-start)/1000,success:parsed.success,refined});
+ }finally{URL.revokeObjectURL(url);image.removeAttribute('src');}
+}
+$('scan').onclick=async()=>{
+ if(!jobs.length||busy)return;
+ const scanJobs=jobs.filter(j=>!settled(j));if(!scanJobs.length){showError('Tất cả ảnh đã được lưu. Hãy thêm ảnh mới.');return;}
+ showError('');setBusy(true);$('progressWrap').hidden=false;$('progress').value=0;displayProgress(0,'Đang chuẩn bị OCR…');
+ for(const job of scanJobs){job.state='pending';delete job.saveStatus;delete job.result;delete job.raw;delete job.confidence;delete job.elapsed;delete job.error;delete job.refined;}
+ render();let worker,index=-1,detailMode=false;const total=scanJobs.length;
+ try{
+  if(!window.Tesseract)throw new Error('Không tải được thư viện OCR.');
+  worker=await Tesseract.createWorker($('lang').value.split('+'),1,{
+   workerPath:base+'worker.min.js',corePath:base+'tesseract-core-lstm.js',langPath:base,workerBlobURL:false,cacheMethod:'none',
+   logger:m=>{const p=m.progress||0;if(index<0){displayProgress(Math.min(8,p*7),languageLabels[m.status]||'Đang chuẩn bị OCR…');}else if(!detailMode&&m.status==='recognizing text'){displayProgress(8+92*(index+p*.88)/total,'Ảnh '+(index+1)+'/'+total+' · Đang nhận diện ký tự');}}
+  });
+  for(index=0;index<total;index++){
+   const job=scanJobs[index];detailMode=false;job.state='running';select(job.id);
+   displayProgress(8+92*index/total,'Ảnh '+(index+1)+'/'+total+' · Đang quét');
+   try{await scanJob(worker,job,()=>{detailMode=true;displayProgress(8+92*(index+.9)/total,'Ảnh '+(index+1)+'/'+total+' · Đang đọc lại mã đơn hàng');});}
+   catch(e){job.state='error';job.error=e.message||String(e);}
+   render();displayProgress(8+92*(index+1)/total,'Đã xử lý '+(index+1)+'/'+total+' ảnh');
+  }
+  displayProgress(100,'Đã hoàn thành '+jobs.filter(j=>j.state==='done').length+'/'+total+' ảnh');
+ }catch(e){showError('Không thể khởi tạo OCR: '+(e.message||String(e))+'. Bạn có thể thử lại.');$('status').textContent='Quét chưa hoàn tất';}
+ finally{if(worker)try{await worker.terminate()}catch{}setBusy(false);if(jobs.length)select(jobs[0].id);render();}
+};
+render();
