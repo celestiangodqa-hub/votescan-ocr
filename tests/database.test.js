@@ -8,14 +8,21 @@ test('database role, duplicate, fixed five vote and review flow',async()=>{
  grant usage on schema auth,public to authenticated,anon;`);
  await db.exec(fs.readFileSync(new URL('../sql/01_setup.sql',import.meta.url),'utf8'));
  const leaders=(await db.query("select * from public.vs_generate_codes('leader',1)")).rows;
- const members=(await db.query("select * from public.vs_generate_codes('member',2)")).rows;
- const codes=[leaders[0].login_code,...members.map(x=>x.login_code)];const ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'];
- for(let i=0;i<3;i++)await db.query('insert into auth.users values($1,$2,$3,$4)',[ids[i],i+'@example.com',JSON.stringify({votescan_code:codes[i]}),JSON.stringify({threads:'@person'+i,zalo:'0912345678'})]);
+ const ids=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'];
+ const codes=[leaders[0].login_code];
+ await db.query('insert into auth.users values($1,$2,$3,$4)',[ids[0],'0@example.com',JSON.stringify({votescan_code:codes[0]}),JSON.stringify({threads:'@person0',zalo:'0912345678'})]);
+ for(let i=1;i<3;i++)await db.query('insert into auth.users values($1,$2,$3,$4)',[ids[i],i+'@example.com',JSON.stringify({votescan_registration:'member'}),JSON.stringify({threads:'@person'+i,zalo:'0912345678',role:'leader',votescan_code:codes[0]})]);
+ const members=(await db.query("select code,role from public.vs_profiles where role='member'")).rows;
+ assert.equal(members.length,2);assert.equal(new Set(members.map(x=>x.code)).size,2);for(const m of members)assert.match(m.code,/^[A-HJ-NP-Z2-9]{6}$/);
+ await assert.rejects(db.query("select * from public.vs_generate_codes('member',1)"));
+ await assert.rejects(db.query('insert into auth.users values($1,$2,$3,$4)',['55555555-5555-4555-8555-555555555555','unauthorized@example.com','{}',JSON.stringify({votescan_registration:'member',threads:'@fake',zalo:'0912345678'})]));
+ await db.exec('set role service_role');for(let i=0;i<20;i++)assert.equal((await db.query('select public.vs_signup_attempt($1) as allowed',['a'.repeat(64)])).rows[0].allowed,true);
+ assert.equal((await db.query('select public.vs_signup_attempt($1) as allowed',['a'.repeat(64)])).rows[0].allowed,false);await db.exec('reset role');
  const as=async i=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[ids[i]]);await db.exec('set role authenticated')};
  const req=n=>'aaaaaaaa-aaaa-4aaa-8aaa-'+String(n).padStart(12,'0');
  const row={client_id:'1',request_id:req(1),order_id:'#JgalBbLGn6Gx',artist:'CONGB',vote_count:10,total_after_vote:172250,confidence:92,payment_success:true};
  const submit=async r=>(await db.query('select public.vs_submit($1::jsonb) as r',[JSON.stringify(r)])).rows[0].r;
- await as(1);assert.equal((await db.query('select public.vs_me() as p')).rows[0].p.role,'member');
+ await as(1);assert.equal((await db.query('select public.vs_me() as p')).rows[0].p.role,'member');assert.match((await db.query('select public.vs_me() as p')).rows[0].p.code,/^[A-HJ-NP-Z2-9]{6}$/);await assert.rejects(db.query('select public.vs_signup_attempt($1)',['b'.repeat(64)]));
  assert.equal((await submit([row]))[0].status,'saved');assert.equal((await submit([row]))[0].status,'saved');
  let ownDuplicate=(await submit([{...row,request_id:req(2)}]))[0];assert.equal(ownDuplicate.reason,'duplicate');assert.equal(ownDuplicate.status,'review');
  await assert.rejects(db.query('select public.vs_leader_summary()'));await assert.rejects(db.query('select * from public.vs_profiles'));await assert.rejects(db.query('select public.vs_history(true,0)'));await assert.rejects(db.query('select public.vs_reviews_list(true,0)'));
@@ -33,9 +40,37 @@ test('database role, duplicate, fixed five vote and review flow',async()=>{
  let approved=(await db.query("select public.vs_review_decide($1,'approve','NEW123456','CONGB',null,null,null,'Checked') as a",[error.review_id])).rows[0].a;assert.equal(approved.credited_votes,5);
  assert.equal((await db.query("select public.vs_review_decide($1,'reject',null,null,null,null,null,'Duplicate') as a",[duplicate.review_id])).rows[0].a.status,'rejected');
  const results=(await db.query('select public.vs_leaderboard() as a')).rows[0].a;assert.equal(results[0].votes,10);assert.equal(results[1].votes,5);assert.equal(results[0].threads,'@person2');
- const summary=(await db.query('select public.vs_leader_summary() as a')).rows[0].a;assert.equal(summary.reduce((a,b)=>a+b.points,0),15);
+ const summary=(await db.query('select public.vs_leader_summary() as a')).rows[0].a;assert.equal(summary.reduce((a,b)=>a+b.points,0),15);assert.ok(summary.every(m=>m.code));
  await db.exec('reset role;set role anon');await assert.rejects(db.query('select public.vs_me()'));await assert.rejects(db.query('select public.vs_generate_codes(\'leader\',1)'));await assert.rejects(db.query('select public.vs_leaderboard()'));
  await db.exec('reset role');await assert.rejects(db.query('insert into auth.users values($1,$2,$3,$4)',['44444444-4444-4444-8444-444444444444','4@example.com',JSON.stringify({votescan_code:codes[0]}),JSON.stringify({threads:'@another',zalo:'0912345678'})]));
- console.log('PASS SQL: one-time invites, role checks, fixed credit 5, global duplicates, pending upload authorization, manual approve/reject, duplicate rejection, leaderboard, idempotency, privacy');
+ // Reapply upgrade after existing account/vote creation; old 16-character leader code and scores survive.
+ await db.exec(fs.readFileSync(new URL('../sql/03_upgrade_self_registration.sql',import.meta.url),'utf8'));
+ assert.equal((await db.query('select sum(credited_votes)::int as n from public.vs_votes')).rows[0].n,15);
+ assert.equal((await db.query('select code from public.vs_profiles where id=$1',[ids[0]])).rows[0].code,codes[0]);
+ console.log('PASS SQL: auto registration, distinct six-character codes, legacy leader code, rate limit, upgrade,  one-time invites, role checks, fixed credit 5, global duplicates, pending upload authorization, manual approve/reject, duplicate rejection, leaderboard, idempotency, privacy');
  await db.close();
+});
+
+test('upgrade from old 16-character constraint preserves existing member and proof',async()=>{
+ const db=new PGlite();
+ try{
+  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create schema storage;
+  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+  create table auth.users(id uuid primary key,email text,raw_app_meta_data jsonb,raw_user_meta_data jsonb);
+  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+  grant usage on schema auth,public to authenticated,anon;`);
+  await db.exec(fs.readFileSync(new URL('../sql/01_setup.sql',import.meta.url),'utf8'));
+  await db.exec("alter table public.vs_invites drop constraint vs_invites_code_check;alter table public.vs_invites add constraint vs_invites_code_check check(code ~ '^[A-F0-9]{16}$');");
+  await db.exec("insert into public.vs_invites(code,role) values('AABBCCDDEEFF1234','member')");
+  const id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  await db.query('insert into auth.users values($1,$2,$3,$4)',[id,'legacy@example.com',JSON.stringify({votescan_code:'AABBCCDDEEFF1234'}),JSON.stringify({threads:'@legacy',zalo:'0912345678'})]);
+  await db.query("insert into public.vs_votes(order_id,member_id,request_id,artist,vote_count) values('LegacyProof123',$1,gen_random_uuid(),'CONGB',10)",[id]);
+  const migration=fs.readFileSync(new URL('../sql/03_upgrade_self_registration.sql',import.meta.url),'utf8');
+  await db.exec(migration);await db.exec(migration);
+  assert.equal((await db.query('select code from public.vs_profiles where id=$1',[id])).rows[0].code,'AABBCCDDEEFF1234');
+  assert.equal((await db.query("select credited_votes from public.vs_votes where order_id='LegacyProof123'")).rows[0].credited_votes,5);
+  const newId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  await db.query('insert into auth.users values($1,$2,$3,$4)',[newId,'new@example.com',JSON.stringify({votescan_registration:'member'}),JSON.stringify({threads:'@new',zalo:'0912345678'})]);
+  assert.match((await db.query('select code from public.vs_profiles where id=$1',[newId])).rows[0].code,/^[A-HJ-NP-Z2-9]{6}$/);
+ }finally{await db.close();}
 });

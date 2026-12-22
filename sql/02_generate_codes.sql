@@ -1,7 +1,5 @@
--- Execute each line ONLY when you want to generate new codes.
--- Both role and number can be changed. Do not share leader codes with members.
+-- Leader invites only. Members self-register and get six characters automatically.
 select * from public.vs_generate_codes('leader',1);
-select * from public.vs_generate_codes('member',100);
 
 -- List codes and whether activated:
 select code,role,created_at,activated_at from public.vs_invites order by created_at desc,code;

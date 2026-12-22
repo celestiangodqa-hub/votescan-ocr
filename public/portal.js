@@ -20,21 +20,35 @@
  }
  window.VotePortal={submit:rows=>api('submit',{rows}),uploadReview,setBusy:v=>{workBusy=v;$('logout').disabled=v;}};
  function authMessage(message){$('authMessage').textContent=message;$('authMessage').hidden=!message;}
- function switchMode(next){mode=next;$('loginTab').setAttribute('aria-selected',mode==='login');$('activateTab').setAttribute('aria-selected',mode==='activate');$('loginForm').hidden=mode!=='login';$('activateForm').hidden=mode!=='activate';$('authMessage').hidden=true;}
- $('loginTab').onclick=()=>switchMode('login');$('activateTab').onclick=()=>switchMode('activate');
+ function switchMode(next){
+  mode=next;
+  for(const [id,value] of [['loginTab','login'],['registerTab','register'],['activateTab','activate']])$(id).setAttribute('aria-selected',mode===value);
+  $('loginForm').hidden=mode!=='login';$('activateForm').hidden=mode==='login';
+  $('inviteField').hidden=mode!=='activate';$('activateCode').required=mode==='activate';
+  $('registrationHint').hidden=mode!=='register';
+  $('activateSubmit').textContent=mode==='activate'?'Kích hoạt tài khoản':'Đăng ký tài khoản';
+  $('authMessage').hidden=true;$('registrationSuccess').hidden=true;
+ }
+ $('loginTab').onclick=()=>switchMode('login');$('registerTab').onclick=()=>switchMode('register');$('activateTab').onclick=()=>switchMode('activate');
  for(const id of ['loginCode','activateCode'])$(id).addEventListener('input',e=>{e.target.value=e.target.value.toUpperCase().replace(/\s/g,'')});
- function formBusy(v){for(const id of ['loginForm','activateForm'])for(const el of $(id).querySelectorAll('input,button'))el.disabled=v;$('loginTab').disabled=$('activateTab').disabled=v;}
- function showUser(u){
+ function formBusy(v){for(const id of ['loginForm','activateForm'])for(const el of $(id).querySelectorAll('input,button'))el.disabled=v;for(const id of ['loginTab','registerTab','activateTab'])$(id).disabled=v;}
+ function showUser(u,registered=false){
   user=u;$('authGate').hidden=true;$('accountBar').hidden=false;$('accountRole').textContent=u.role==='leader'?'Leader':'Member';$('accountName').textContent=u.threads;
-  $('workspaceNav').hidden=false;$('leaderNav').hidden=u.role!=='leader';$('myProfile').textContent=u.threads+' · '+u.email+' · '+u.zalo;
+  $('workspaceNav').hidden=false;$('leaderNav').hidden=u.role!=='leader';$('myProfile').textContent=u.threads+' · '+u.email+' · '+u.zalo+(u.code?' · Mã đăng nhập: '+u.code:'');
+  $('ownCodeBox').hidden=!u.code;$('ownCode').textContent=u.code||'';$('ownCodeHint').textContent=registered?'Đăng ký thành công! Lưu mã để đăng nhập lần sau.':'Lưu mã để đăng nhập lần sau.';
   $('loginForm').reset();$('activateForm').reset();selectView('scan');
  }
  async function authenticate(action,data){
-  formBusy(true);authMessage('');$('restoreMessage').textContent=action==='activate'?'Đang kích hoạt tài khoản…':'Đang đăng nhập…';
-  try{showUser(await api(action,data));}catch(e){authMessage(e.message);}finally{formBusy(false);$('restoreMessage').textContent='';}
+  formBusy(true);authMessage('');$('restoreMessage').textContent=action==='login'?'Đang đăng nhập…':'Đang tạo tài khoản…';
+  try{
+   const result=await api(action,data);
+   if(result.session_ready===false){switchMode('login');$('loginCode').value=result.code;$('registrationSuccess').textContent='Đã tạo tài khoản. Mã của bạn: '+result.code+'. Hãy lưu mã và đăng nhập bằng mật khẩu vừa đặt.';$('registrationSuccess').hidden=false;$('activateForm').reset();}
+   else showUser(result,action!=='login');
+  }catch(e){authMessage(e.message);}finally{formBusy(false);$('restoreMessage').textContent='';}
  }
  $('loginForm').onsubmit=e=>{e.preventDefault();authenticate('login',{code:$('loginCode').value,password:$('loginPassword').value});};
- $('activateForm').onsubmit=e=>{e.preventDefault();if($('newPassword').value!==$('confirmPassword').value){authMessage('Hai mật khẩu không khớp.');return;}authenticate('activate',{code:$('activateCode').value,password:$('newPassword').value,threads:$('threads').value,email:$('profileEmail').value,zalo:$('zalo').value});};
+ $('activateForm').onsubmit=e=>{e.preventDefault();if($('newPassword').value!==$('confirmPassword').value){authMessage('Hai mật khẩu không khớp.');return;}const data={password:$('newPassword').value,threads:$('threads').value,email:$('profileEmail').value,zalo:$('zalo').value};if(mode==='activate')data.code=$('activateCode').value;authenticate(mode==='activate'?'activate':'register',data);};
+ $('copyOwnCode').onclick=async()=>{try{await navigator.clipboard.writeText(user.code);$('copyCodeStatus').textContent='Đã sao chép.';}catch{$('copyCodeStatus').textContent='Không sao chép được. Hãy lưu mã hiển thị.';}};
  $('logout').onclick=async()=>{if(workBusy)return;$('logout').disabled=true;try{await api('logout');location.reload();}catch(e){$('logout').disabled=false;window.alert('Đăng xuất chưa thành công. Vui lòng thử lại.');}};
  function selectView(view){
   if(view==='leader'&&user?.role!=='leader')return;
@@ -67,9 +81,9 @@
  }
  function renderMembers(){
   const q=$('memberSearch').value.trim().toLowerCase();$('membersRows').replaceChildren();
-  for(const m of memberRows){if(q&&![m.threads,m.email,m.zalo].some(x=>String(x).toLowerCase().includes(q)))continue;
-   append('membersRows',[m.threads,m.role,m.email,m.zalo,fmt(m.orders),fmt(m.points),fmt(m.duplicate_orders),m.active?'Hoạt động':'Đã khóa']);
-  }empty('membersRows',8);
+  for(const m of memberRows){if(q&&![m.threads,m.code,m.email,m.zalo].some(x=>String(x).toLowerCase().includes(q)))continue;
+   append('membersRows',[m.threads,m.code,m.role,m.email,m.zalo,fmt(m.orders),fmt(m.points),fmt(m.duplicate_orders),m.active?'Hoạt động':'Đã khóa']);
+  }empty('membersRows',9);
  }
  async function refreshLeader(){
   if(leaderBusy||user?.role!=='leader')return;leaderBusy=true;$('leaderRefresh').disabled=true;$('leaderStatus').textContent='Đang tải…';

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const read=n=>readFileSync(new URL('../public/'+n,import.meta.url),'utf8');
 const delay=()=>new Promise(r=>setTimeout(r,20));
 async function eventually(fn){for(let i=0;i<100;i++){if(fn())return;await delay();}assert.ok(fn(),'Expected UI state not reached');}
-function createUI(role){
+function createUI(role,loggedIn=true){
  const dom=new JSDOM(read('index.html'),{url:'https://test.local/',runScripts:'outside-only'});
  const w=dom.window,d=w.document;const actions=[],uploads=[];
  w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w.HTMLImageElement.prototype.decode=async()=>{};
@@ -17,7 +17,8 @@ function createUI(role){
   const b=JSON.parse(options.body);actions.push(b);
   let data;
   switch(b.action){
-   case 'me':data={id:'user-id',threads:'@test',role,email:'test@example.com',zalo:'0912345678'};break;
+   case 'me':if(!loggedIn)return {ok:false,status:401,json:async()=>({error:'Not signed in'})};data={id:'user-id',code:'K7TX9M',threads:'@test',role,email:'test@example.com',zalo:'0912345678'};break;
+   case 'register':data={id:'new-user',code:'A7BC9D',threads:b.threads,role:'member',email:b.email,zalo:b.zalo};break;
    case 'leaderboard':data=[{ranking:1,threads:'@member',orders:3,votes:15},{ranking:2,threads:'@other',orders:1,votes:5}];break;
    case 'leader-summary':data=[{threads:'@member',role:'member',email:'m@example.com',zalo:'0912345678',orders:3,points:15,duplicate_orders:1,active:true}];break;
    case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'}]:[];break;
@@ -52,5 +53,19 @@ test('leader screen: member dashboard and pending review visible',async()=>{
   await eventually(()=>!d.getElementById('leaderNav').hidden);d.getElementById('leaderNav').click();
   await eventually(()=>d.getElementById('reviewRows').textContent.includes('Trùng mã'));
   assert.equal(d.getElementById('leaderPoints').textContent,'15');assert.match(d.getElementById('reviewRows').textContent,/@other/);
+ }finally{dom.window.close();}
+});
+
+test('free member registration requires no invite and displays generated code',async()=>{
+ const {dom,d,w,actions}=createUI('member',false);try{
+  await eventually(()=>!d.getElementById('registerTab').disabled);
+  d.getElementById('registerTab').click();
+  assert.equal(d.getElementById('inviteField').hidden,true);
+  assert.equal(d.getElementById('activateCode').required,false);
+  for(const [id,value] of Object.entries({threads:'@new',profileEmail:'new@example.com',zalo:'0912345678',newPassword:'longPassword123',confirmPassword:'longPassword123'}))d.getElementById(id).value=value;
+  d.getElementById('activateForm').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  const a=actions.find(a=>a.action==='register');assert.ok(a);assert.equal('code' in a,false);assert.equal('role' in a,false);
+  assert.equal(d.getElementById('ownCode').textContent,'A7BC9D');assert.equal(d.getElementById('leaderNav').hidden,true);
  }finally{dom.window.close();}
 });

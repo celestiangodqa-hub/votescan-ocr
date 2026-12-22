@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
 const config=()=>({url:process.env.SUPABASE_URL,anon:process.env.SUPABASE_ANON_KEY,secret:process.env.SUPABASE_SERVICE_ROLE_KEY});
@@ -13,7 +14,8 @@ function setSession(res,session){
 }
 function clearSession(res){res.setHeader('Set-Cookie',[cookie(ACCESS,'',0),cookie(REFRESH,'',0)]);}
 const codeOf=x=>typeof x==='string'?x.trim().toUpperCase():'';
-function validCode(code){return /^[A-F0-9]{16}$/.test(code);}
+function validInvite(code){return /^[A-F0-9]{16}$/.test(code);}
+function validCode(code){return validInvite(code)||/^[A-HJ-NP-Z2-9]{6}$/.test(code);}
 const clean=x=>typeof x==='string'?x.trim():'';
 const passwordOK=p=>typeof p==='string'&&p.length>=10&&Buffer.byteLength(p,'utf8')<=72;
 async function sessionFor(c,req,res){
@@ -39,17 +41,39 @@ async function signIn(c,res,email,password){
  const profile=await rpc(c,data.session.access_token,'vs_me');
  setSession(res,data.session);return profile;
 }
-async function activate(c,res,b){
- const code=codeOf(b.code),email=clean(b.email).toLowerCase(),threads=clean(b.threads),zalo=clean(b.zalo).replace(/\s/g,'');
- if(!validCode(code)||!passwordOK(b.password)||threads.length<2||threads.length>100||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!/^\+?[0-9]{8,15}$/.test(zalo))fail(400,'Kiểm tra lại mã, email, tên Threads, số Zalo và mật khẩu (tối thiểu 10 ký tự, tối đa 72 byte).');
- const admin=client(c,c.secret);
- const {data:inv,error:lookup}=await admin.from('vs_invites').select('activated_at').eq('code',code).maybeSingle();
- if(lookup)fail(503,'Không kết nối được dữ liệu mã đăng nhập.');
- if(!inv||inv.activated_at)fail(400,'Mã không hợp lệ hoặc đã được kích hoạt.');
- // The auth.users trigger atomically consumes the invite and determines the role.
- const {error}=await admin.auth.admin.createUser({email,password:b.password,email_confirm:true,app_metadata:{votescan_code:code},user_metadata:{threads,zalo}});
- if(error)fail(error.status===429?429:400,'Kích hoạt chưa thành công. Mã có thể đã dùng, email đã tồn tại hoặc thông tin không hợp lệ.');
- return signIn(c,res,email,b.password);
+function profileInput(b){
+ const email=clean(b.email).toLowerCase(),threads=clean(b.threads),zalo=clean(b.zalo).replace(/\s/g,'');
+ if(!passwordOK(b.password)||threads.length<2||threads.length>100||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!/^\+?[0-9]{8,15}$/.test(zalo))fail(400,'Kiểm tra email, tên Threads, số Zalo và mật khẩu (tối thiểu 10 ký tự, tối đa 72 byte).');
+ return {email,threads,zalo};
+}
+async function createAccount(c,res,b,req,auto){
+ const {email,threads,zalo}=profileInput(b),admin=client(c,c.secret);
+ let metadata;
+ if(auto){
+  // Use only the server-chosen role. Never accept role or code from a registration request.
+  const ip=String(req.headers['x-vercel-forwarded-for']||req.socket?.remoteAddress||'unknown').split(',')[0].trim();
+  const key=createHmac('sha256',c.secret).update(ip).digest('hex');
+  const {data:allowed,error:limitError}=await admin.rpc('vs_signup_attempt',{p_key:key});
+  if(limitError)fail(503,'Chưa cấu hình đăng ký tự động. Kiểm tra SQL cập nhật.');
+  if(!allowed)fail(429,'Quá nhiều lần đăng ký từ mạng này. Vui lòng thử lại sau một giờ.');
+  metadata={votescan_registration:'member'};
+ }else{
+  const code=codeOf(b.code);
+  if(!validInvite(code))fail(400,'Mã kích hoạt phải có 16 ký tự.');
+  const {data:inv,error:lookup}=await admin.from('vs_invites').select('activated_at').eq('code',code).maybeSingle();
+  if(lookup)fail(503,'Không kết nối được dữ liệu mã đăng nhập.');
+  if(!inv||inv.activated_at)fail(400,'Mã không hợp lệ hoặc đã được kích hoạt.');
+  metadata={votescan_code:code};
+ }
+ const {data:created,error}=await admin.auth.admin.createUser({email,password:b.password,email_confirm:true,app_metadata:metadata,user_metadata:{threads,zalo}});
+ if(error)fail(error.status===429?429:400,'Chưa tạo được tài khoản. Email có thể đã tồn tại, mã đã được dùng hoặc thông tin không hợp lệ.');
+ try{return await signIn(c,res,email,b.password);}
+ catch(e){
+  // The account may have been created even if password sign-in was temporarily unavailable.
+  const {data:profile}=await admin.from('vs_profiles').select('code').eq('id',created?.user?.id).maybeSingle();
+  if(profile?.code)return {code:profile.code,session_ready:false};
+  throw e;
+ }
 }
 async function login(c,res,b){
  const code=codeOf(b.code);
@@ -96,7 +120,7 @@ export default async function handler(req,res){
   const c=config();if(!c.url||!c.anon||!c.secret||!/^https:\/\//.test(c.url))fail(503,'Chưa cấu hình Supabase trên Vercel.');
   const a=body.action;
   if(a==='login')return res.status(200).json({data:await login(c,res,body)});
-  if(a==='activate')return res.status(200).json({data:await activate(c,res,body)});
+  if(a==='register'||a==='activate')return res.status(200).json({data:await createAccount(c,res,body,req,a==='register')});
   if(a==='logout'){
    try{const token=await sessionFor(c,req,res);await client(c,c.secret).auth.admin.signOut(token,'local');}catch{}
    clearSession(res);return res.status(200).json({data:true});

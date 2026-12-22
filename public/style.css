@@ -25,3 +25,9 @@ nav{gap:14px}
 .workspace-nav button.active{background:#d6edff;color:#215b86}
 @media(max-width:770px){nav{gap:8px}.brand{gap:8px}.brand-name{font-size:17px}.brand .brand-name span{font-size:12px}.logo{width:36px;height:36px;flex-basis:36px;font-size:22px}.account-bar{flex-wrap:wrap;justify-content:flex-end}.nav-right{min-width:0;flex-shrink:0}}
 @media(max-width:420px){nav{padding:10px 12px}.brand-name{font-size:15px}.brand .brand-name span{font-size:11px}.brand .logo{width:32px;height:32px;flex-basis:32px;font-size:20px}.auth-brand .brand-name{font-size:20px}.auth-brand .brand-name span{font-size:13px}.auth-brand .logo{width:40px;height:40px;flex-basis:40px}.account-bar strong{max-width:70px}}
+
+.auth-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+.auth-tabs button{font-size:13px;padding:9px 5px}
+.auth-card form .notice{margin:0 0 6px}
+.own-code{margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:13px 15px;background:#dcefff;border:1px solid #b8d9f1;border-radius:12px;width:fit-content}
+.own-code div{display:grid;gap:2px}.own-code span,.own-code small{font-size:12px;color:#34536c}.own-code strong{font:800 21px/1.3 ui-monospace,monospace;letter-spacing:1.6px;color:#184d79}.own-code button{align-self:center}

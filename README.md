@@ -4,7 +4,7 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 ## Quy trình nghiệp vụ
 
-- Mỗi tài khoản có mã do SQL cấp (16 ký tự hex, phân biệt hoa/thường không áp dụng cho mã đăng nhập). Lần đầu kích hoạt bằng mã, email, tên Threads, số Zalo và mật khẩu (ít nhất 10 ký tự, tối đa 72 byte). Role do mã cấp quyết định, không cho tự chọn.
+- Member tự đăng ký bằng email, Threads, Zalo và mật khẩu (ít nhất 10 ký tự, tối đa 72 byte). Database tự sinh mã 6 ký tự duy nhất, tự đăng nhập và hiển thị mã để lưu lại; không cần mã mời. Leader dùng mã kích hoạt 16 ký tự do SQL cấp. Mã cũ 16 ký tự tiếp tục đăng nhập/kích hoạt; không thay đổi tài khoản hiện có. Không cho tự chọn role.
 - Tên hiển thị là Threads. Email là thông tin liên hệ tự khai; chưa có bước xác nhận quyền sở hữu email. Mật khẩu do Supabase Auth quản lý; không lưu mật khẩu rõ trong bảng ứng dụng.
 - Chọn nhiều ảnh, quét OCR, đối chiếu mã đơn rồi nhấn **Lưu kết quả**. Một proof có xác nhận thanh toán được OCR nhận diện, mã đúng định dạng, nghệ sĩ và gói điểm hợp lệ, không trùng mã toàn hệ thống sẽ được ghi nhận **+5 vote**, bất kể gói điểm OCR.
 - Mã đơn phân biệt chữ hoa/thường; bỏ dấu # đầu mã và khoảng trắng ngoài mã. Thời gian giao dịch có thể trống nếu ảnh không hiển thị; thời gian gửi được lưu riêng theo server. Không có xác minh trực tiếp với Eventista: OCR và khai báo không chứng minh giao dịch thật.
@@ -17,18 +17,21 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 1. Vào https://supabase.com/dashboard/ và tạo project mới, không chạy SQL trên database vote cũ.
 2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới.
-3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. API Vercel sẽ kích hoạt tài khoản qua Auth Admin bằng invite, không dùng luồng đăng ký công khai. Email do member tự khai được admin-confirm ở bước kích hoạt.
+3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. Website cho Member tự đăng ký qua API Vercel (Auth Admin), không dùng đăng ký trực tiếp Supabase. Email do member tự khai được admin-confirm; chưa xác minh quyền sở hữu. Có giới hạn cơ bản 20 lần đăng ký thành công/không thành công hợp lệ mỗi giờ theo IP băm HMAC; chưa có CAPTCHA, không ngăn bot phân tán.
 4. Tạo code trong SQL Editor:
    ```sql
    select * from public.vs_generate_codes('leader',1);
-   select * from public.vs_generate_codes('member',100);
    ```
-   Số lượng tùy chỉnh. Mỗi lần thực thi sẽ tạo thêm mã. Chỉ gửi đúng mã cho người được cấp; không đăng công khai.
+   Số lượng tùy chỉnh. Mỗi lần thực thi sẽ tạo thêm mã. Chỉ gửi đúng mã Leader cho người được cấp; không đăng công khai. Member không cần cấp mã.
 5. Xem danh sách code và trạng thái kích hoạt:
    ```sql
    select code,role,created_at,activated_at from public.vs_invites order by created_at desc,code;
    ```
    Xem UUID profile trong `public.vs_profiles` nếu cần khóa tài khoản: `update public.vs_profiles set active=false where id='UUID';`.
+
+## A2. Nâng cấp Supabase đã cài bản V2
+
+Chỉ chạy `sql/03_upgrade_self_registration.sql` một lần trong SQL Editor, trước khi cập nhật frontend/API. Không chạy lại SQL setup và không xóa dữ liệu. Giữ nguyên mã đăng nhập cũ, thành tích, hồ sơ và ảnh.
 
 ## B. Upload GitHub và deploy Vercel
 
@@ -63,7 +66,7 @@ Vercel project: Framework Preset **Other**, Root Directory **.**, Output Directo
 
 Lấy giá trị trong dashboard Supabase, mục API Keys / Connect. **Chỉ** nhập secret/service_role vào Vercel Environment Variables phía server. Không điền vào JS public, không gửi vào chat, không đặt prefix PUBLIC/NEXT_PUBLIC, không commit .env. Bật biến cho Production và Preview nếu cần test preview. Sau khi lưu biến, Redeploy.
 
-Sau đó mở Vercel URL: dùng code leader và code member vừa tạo để kích hoạt lần đầu, sau đó login bằng code + password. Password và token không nằm trong file code. Cookie phiên đăng nhập là HttpOnly, SameSite=Strict, Secure. Cần HTTPS để hoạt động; không mở index.html bằng file://.
+Sau đó mở Vercel URL: Member chọn Đăng ký Member, nhập thông tin, lưu mã 6 ký tự vừa sinh. Leader chọn Kích hoạt mã với mã 16 ký tự đã cấp. Sau đó đăng nhập bằng mã + mật khẩu. Password và token không nằm trong file code. Cookie phiên đăng nhập là HttpOnly, SameSite=Strict, Secure. Cần HTTPS để hoạt động; không mở index.html bằng file://.
 
 ## C. Kiểm tra vận hành
 
