@@ -22,6 +22,12 @@ function createUI(role,loggedIn=true){
    case 'leaderboard':data=[{ranking:1,threads:'@member',orders:3,votes:15},{ranking:2,threads:'@other',orders:1,votes:5}];break;
    case 'leader-summary':data=[{threads:'@member',role:'member',email:'m@example.com',zalo:'0912345678',orders:3,points:15,duplicate_orders:1,active:true}];break;
    case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'}]:[];break;
+   case 'mail-list':data={date:'2026-12-22',total:1,rows:[{id:'mail-id',email:'account@example.com',assignee:'@test',assignee_code:'K7TX9M',daily_status:'ready'}]};break;
+   case 'mail-daily':data={date:'2026-12-22',rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30}]};break;
+   case 'mail-errors':data=[];break;
+   case 'mail-secret':data={password:'ExamplePass'};break;
+   case 'mail-mark':data={status:b.status,date:'2026-12-22'};break;
+   case 'mail-import':data=b.rows.map(r=>({line:r.line,email:r.email,status:'inserted'}));break;
    case 'history':case 'duplicate-history':data=[];break;
    case 'my-summary':data={orders:1,points:5};break;
    case 'submit':data=b.rows.map((r,i)=>i===0?{client_id:r.client_id,status:'saved'}:{client_id:r.client_id,status:'review',reason:'duplicate',review_id:'review-id',image_ready:false});break;
@@ -32,7 +38,7 @@ function createUI(role,loggedIn=true){
  };
  // Test double only: not shipped as OCR implementation. Actual extraction code receives recognized text.
  w.Tesseract={createWorker:async()=>({setParameters:async()=>{},recognize:async()=>({data:{text:'Thanh toán thành công\nTên CONGB\nSau bình chọn 172.250\nGói điểm 10\nMã đơn hàng #TEST001',confidence:92,blocks:[]}}),terminate:async()=>{}})};
- w.eval(read('portal.js'));w.eval(read('extract.js'));w.eval(read('duplicates.js'));w.eval(read('app.js'));
+ w.eval(read('mail-vault.js'));w.eval(read('portal.js'));w.eval(read('extract.js'));w.eval(read('duplicates.js'));w.eval(read('app.js'));
  return {dom,w,d,actions,uploads};
 }
 test('member screen: 2 OCR results, only rejected proof uploaded, ranking visible',async()=>{
@@ -44,7 +50,7 @@ test('member screen: 2 OCR results, only rejected proof uploaded, ranking visibl
   d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
   d.getElementById('saveAll').click();await eventually(()=>d.getElementById('saveMessage').textContent.includes('ảnh chờ duyệt'));
   assert.equal(uploads.length,1);const submitted=actions.find(a=>a.action==='submit');assert.equal(submitted.rows.length,2);assert.equal(submitted.rows[0].order_id,'#TEST001');assert.ok(submitted.rows[0].request_id);assert.equal('file' in submitted.rows[0],false);
-  assert.match(d.getElementById('batchRows').textContent,/Đã lưu · \+5 vote/);assert.match(d.getElementById('batchRows').textContent,/Chờ leader duyệt/);
+  assert.match(d.getElementById('batchRows').textContent,/Đã lưu · \+10 vote/);assert.match(d.getElementById('batchRows').textContent,/Chờ leader duyệt/);
   d.querySelector('[data-view="ranking"]').click();await eventually(()=>d.getElementById('rankingRows').textContent.includes('@member'));assert.match(d.getElementById('rankingRows').textContent,/15/);
  }finally{dom.window.close();}
 });
@@ -67,5 +73,44 @@ test('free member registration requires no invite and displays generated code',a
   await eventually(()=>!d.getElementById('scanView').hidden);
   const a=actions.find(a=>a.action==='register');assert.ok(a);assert.equal('code' in a,false);assert.equal('role' in a,false);
   assert.equal(d.getElementById('ownCode').textContent,'A7BC9D');assert.equal(d.getElementById('leaderNav').hidden,true);
+ }finally{dom.window.close();}
+});
+
+test('member mail vault uses own assigned account, copy, done and daily target',async()=>{
+ const {dom,w,d,actions}=createUI('member');try{
+  let copied;Object.defineProperty(w.navigator,'clipboard',{value:{writeText:async v=>{copied=v;}}});
+  await eventually(()=>!d.getElementById('scanView').hidden);d.getElementById('mailNav').click();
+  await eventually(()=>d.querySelector('.mail-email'));assert.equal(d.getElementById('mailImportPanel').hidden,true);
+  await eventually(()=>d.getElementById('mailExpected').textContent==='5');assert.match(d.getElementById('mailReconcile').textContent,/Thiếu 2/);
+  d.querySelector('.mail-email').click();await eventually(()=>copied==='account@example.com');
+  assert.ok(!actions.some(a=>a.action==='mail-secret'));d.querySelector('.mail-password button').click();
+  await eventually(()=>d.querySelector('.mail-password-value').textContent==='ExamplePass');
+  d.querySelector('.mail-status-actions .primary').click();await eventually(()=>actions.some(a=>a.action==='mail-mark'&&a.status==='done'));
+ }finally{dom.window.close();}
+});
+test('leader imports CSV, sees preview without passwords',async()=>{
+ const {dom,w,d,actions}=createUI('leader');try{
+  await eventually(()=>!d.getElementById('leaderNav').hidden);d.getElementById('mailNav').click();
+  await eventually(()=>!d.getElementById('mailImportPanel').hidden);
+  const csv='email,password,member\r\nmail@example.com,"secret,password",@test';
+  const parsed=w.VoteMailVault.parseCsv(csv);assert.equal(parsed.rows[0].password,'secret,password');
+  const input=d.getElementById('mailFile');Object.defineProperty(input,'files',{value:[{size:csv.length,text:async()=>csv}]});input.dispatchEvent(new w.Event('change'));
+  await eventually(()=>!d.getElementById('mailImport').disabled);assert.ok(!d.getElementById('mailPreviewRows').textContent.includes('secret,password'));
+  d.getElementById('mailImport').click();await eventually(()=>d.getElementById('mailImportStatus').textContent.includes('Hoàn tất'));
+  assert.equal(actions.find(a=>a.action==='mail-import').rows[0].assignee,'@test');
+ }finally{dom.window.close();}
+});
+test('extract Vietnamese proof labels and flag missing total / wrong package',async()=>{
+ const {dom,w,d}=createUI('member');try{
+  const valid=w.VoteExtract.extract('Thanh toán thành công\nTên CONGB\nTổng điểm sau vote 172.250\nGói vote 10\nMã đơn hàng #TEST001');
+  assert.equal(valid.result.artist,'CONGB');assert.equal(valid.result.vote_count,10);assert.equal(valid.result.total_after_vote,172250);
+  const invalid=w.VoteExtract.extract('Thanh toán thành công\nTên OTHER\nGói điểm 5\nMã đơn hàng #TEST002');assert.equal(invalid.result.total_after_vote,null);
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  w.Tesseract.createWorker=async()=>({setParameters:async()=>{},recognize:async()=>({data:{text:'Thanh toán thành công\nTên OTHER\nGói điểm 5\nMã đơn hàng #TEST002',confidence:92,blocks:[]}}),terminate:async()=>{}});
+  const input=d.getElementById('file');Object.defineProperty(input,'files',{value:[new w.File(['x'],'wrong.png',{type:'image/png'})]});input.dispatchEvent(new w.Event('change'));
+  d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
+  assert.match(d.getElementById('proofNote').textContent,/Thiếu hoặc sai tổng điểm/);
+  assert.match(d.getElementById('proofNote').textContent,/Gói điểm không phải 10/);
+  assert.equal(d.getElementById('vote_count').readOnly,true);
  }finally{dom.window.close();}
 });

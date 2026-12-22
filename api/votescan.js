@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import {vaultKey,prepareMailRows,decryptPassword} from '../lib/mail-vault.js';
 
 const config=()=>({url:process.env.SUPABASE_URL,anon:process.env.SUPABASE_ANON_KEY,secret:process.env.SUPABASE_SERVICE_ROLE_KEY});
 const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}};
@@ -107,6 +108,38 @@ async function reviewView(c,token,id){
  if(error||!data?.signedUrl)fail(503,'Không tải được ảnh riêng tư.');
  return {url:data.signedUrl};
 }
+// Mail vault authorization: identity from verified session only; no client-supplied actor.
+async function mailRpc(c,name,args){
+ const {data,error}=await client(c,c.secret).rpc(name,args);
+ if(error){if(error.code==='42501')fail(403,'Bạn không có quyền truy cập tài khoản này.');if(error.code==='22023')fail(400,'Dữ liệu kho mail không hợp lệ.');fail(503,'Không truy cập được kho mail. Kiểm tra SQL nâng cấp.');}
+ return data;
+}
+async function mailAction(c,token,body){
+ const p=await rpc(c,token,'vs_me'),actor=p.id;
+ const day=typeof body.day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(body.day)?body.day:null;
+ if(body.action==='mail-mark'){
+  if(!validUUID(body.id)||!['done','error'].includes(body.status))fail(400,'Trạng thái tài khoản không hợp lệ.');
+  return mailRpc(c,'vs_mail_mark',{p_actor:actor,p_id:body.id,p_status:body.status,p_reason:clean(body.reason)||null,p_note:clean(body.note).slice(0,500)});
+ }
+ if(body.action==='mail-daily')return mailRpc(c,'vs_mail_daily_summary',{p_actor:actor,p_day:day});
+ if(body.action==='mail-errors')return mailRpc(c,'vs_mail_errors',{p_actor:actor,p_day:day,p_offset:getOffset(body.offset)});
+ if(body.action==='mail-list')return mailRpc(c,'vs_mail_list',{p_actor:actor,p_offset:getOffset(body.offset),p_query:clean(body.query).slice(0,254)});
+ if(body.action==='mail-import'){
+  if(p.role!=='leader')fail(403,'Chỉ Leader được nhập kho mail.');
+  if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần nhập tối đa 100 tài khoản.');
+  const key=vaultKey(),{prepared,invalid}=prepareMailRows(body.rows,key);
+  const saved=prepared.length?await mailRpc(c,'vs_mail_import',{p_actor:actor,p_rows:prepared,p_replace:body.replace===true}):[];
+  return [...invalid,...saved];
+ }
+ if(body.action==='mail-secret'){
+  if(!validUUID(body.id))fail(400,'Mã tài khoản không hợp lệ.');
+  const secret=await mailRpc(c,'vs_mail_secret',{p_actor:actor,p_id:body.id});
+  const key=vaultKey();
+  try{return {password:decryptPassword(secret.password_cipher,secret.email,key)};}
+  catch{fail(503,'Không giải mã được mật khẩu. Kiểm tra khóa mã hóa kho mail.');}
+ }
+ fail(400,'Yêu cầu không hợp lệ.');
+}
 function getOffset(x){const n=Number(x||0);return Number.isSafeInteger(n)&&n>=0?Math.min(n,1000000):0;}
 export default async function handler(req,res){
  res.setHeader('Cache-Control','no-store, private');res.setHeader('X-Content-Type-Options','nosniff');
@@ -128,6 +161,7 @@ export default async function handler(req,res){
   const token=await sessionFor(c,req,res);let data;
   switch(a){
    case 'me':data=await rpc(c,token,'vs_me');break;
+   case 'mail-list':case 'mail-import':case 'mail-secret':case 'mail-mark':case 'mail-daily':case 'mail-errors':data=await mailAction(c,token,body);break;
    case 'submit':if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần lưu tối đa 100 kết quả.');data=await rpc(c,token,'vs_submit',{p_rows:body.rows});break;
    case 'history':data=await rpc(c,token,'vs_history',{p_all:body.all===true,p_offset:getOffset(body.offset)});break;
    case 'my-summary':data=await rpc(c,token,'vs_my_summary');break;

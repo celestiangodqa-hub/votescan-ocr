@@ -15,6 +15,11 @@ declare
  v_random bytea; v_alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
  v_i integer; v_attempt integer; v_reserved boolean:=false;
 begin
+ -- Supabase Auth Admin inserts the user first, then writes app_metadata.
+ -- Ignore unmanaged users and wait for server-controlled registration metadata.
+ if not v_auto and v_code='' then return new; end if;
+ -- Later metadata updates must never create another code or change role.
+ if exists(select 1 from public.vs_profiles where id=new.id) then return new; end if;
  if char_length(v_threads) not between 2 and 100
  or v_zalo !~ '^[+]?[0-9]{8,15}$' or new.email is null then
    raise exception 'INVALID_ACTIVATION';
@@ -45,7 +50,7 @@ begin
  return new;
 end $$;
 drop trigger if exists vs_auth_user_created on auth.users;
-create trigger vs_auth_user_created after insert on auth.users
+create trigger vs_auth_user_created after insert or update of raw_app_meta_data on auth.users
  for each row execute function public.vs_on_auth_user();
 revoke all on function public.vs_on_auth_user() from public, anon, authenticated,service_role;
 

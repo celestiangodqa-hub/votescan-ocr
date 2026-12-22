@@ -5,8 +5,8 @@
     const rules={
       artist:/^(?:ten(?:\s+(?:nghe si|ung vien))?|nghe si|artist|nominee|name|candidate)\s*[:：]?\s*(.*)$/i,
       order_id:/^(?:ma\s*(?:don\s*hang|giao\s*dich)|order\s*(?:id|number|no\.?|code)|transaction\s*id)\s*[:：]?\s*(.*)$/i,
-      vote_count:/^(?:goi\s*diem|so\s*luot\s*(?:vote|binh\s*chon)|vote\s*(?:count|quantity)|points\s*package)\s*[:：]?\s*(.*)$/i,
-      total_after_vote:/^(?:sau\s*binh\s*chon|total\s*after\s*vot(?:e|ing))\s*[:：]?\s*(.*)$/i,
+      vote_count:/^(?:goi\s*(?:diem|vote)|so\s*luot\s*(?:vote|binh\s*chon)|vote\s*(?:count|quantity)|points\s*package)\s*[:：]?\s*(.*)$/i,
+      total_after_vote:/^(?:(?:tong\s*diem\s*)?sau\s*(?:binh\s*chon|vote)|total\s*after\s*vot(?:e|ing))\s*[:：]?\s*(.*)$/i,
       voted_at:/^(?:thoi\s*gian(?:\s*(?:binh\s*chon|giao\s*dich))?|ngay\s*(?:binh\s*chon|giao\s*dich)|date\s*(?:and\s*time)?|timestamp|time)\s*[:：]?\s*(.*)$/i
     };
     const result={artist:null,order_id:null,voted_at:null,vote_count:null,total_after_vote:null};

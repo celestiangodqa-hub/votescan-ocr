@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
- const $=id=>document.getElementById(id);let user=null,mode='login',memberRows=[],offsets={history:0,all:0,duplicates:0,reviews:0,myReviews:0},historyBusy=false,leaderBusy=false,workBusy=false;
+ const $=id=>document.getElementById(id);let user=null,mode='login',memberRows=[],offsets={history:0,all:0,duplicates:0,reviews:0,myReviews:0},historyBusy=false,leaderBusy=false,workBusy=false,mailBusy=false;
  async function api(action,data={}){
   const res=await fetch('/api/votescan',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action,...data})});
   let response;try{response=await res.json()}catch{throw new Error('Không kết nối được API. Cần deploy bằng Vercel và cấu hình Supabase.');}
@@ -18,7 +18,7 @@
   if(grant.ready)return true;
   throw new Error(response.ok?'Ảnh chưa được xác nhận trên kho.':'Không tải được ảnh riêng tư. Thử lại hoặc kiểm tra định dạng/giới hạn dung lượng.');
  }
- window.VotePortal={submit:rows=>api('submit',{rows}),uploadReview,setBusy:v=>{workBusy=v;$('logout').disabled=v;}};
+ window.VotePortal={submit:rows=>api('submit',{rows}),uploadReview,setBusy:v=>{workBusy=v;$('logout').disabled=workBusy||mailBusy;}};
  function authMessage(message){$('authMessage').textContent=message;$('authMessage').hidden=!message;}
  function switchMode(next){
   mode=next;
@@ -34,7 +34,7 @@
  function formBusy(v){for(const id of ['loginForm','activateForm'])for(const el of $(id).querySelectorAll('input,button'))el.disabled=v;for(const id of ['loginTab','registerTab','activateTab'])$(id).disabled=v;}
  function showUser(u,registered=false){
   user=u;$('authGate').hidden=true;$('accountBar').hidden=false;$('accountRole').textContent=u.role==='leader'?'Leader':'Member';$('accountName').textContent=u.threads;
-  $('workspaceNav').hidden=false;$('leaderNav').hidden=u.role!=='leader';$('myProfile').textContent=u.threads+' · '+u.email+' · '+u.zalo+(u.code?' · Mã đăng nhập: '+u.code:'');
+  $('workspaceNav').hidden=false;$('leaderNav').hidden=u.role!=='leader';$('mailNav').textContent=u.role==='leader'?'Kho mail':'Kho tài khoản';$('myProfile').textContent=u.threads+' · '+u.email+' · '+u.zalo+(u.code?' · Mã đăng nhập: '+u.code:'');
   $('ownCodeBox').hidden=!u.code;$('ownCode').textContent=u.code||'';$('ownCodeHint').textContent=registered?'Đăng ký thành công! Lưu mã để đăng nhập lần sau.':'Lưu mã để đăng nhập lần sau.';
   $('loginForm').reset();$('activateForm').reset();selectView('scan');
  }
@@ -49,11 +49,15 @@
  $('loginForm').onsubmit=e=>{e.preventDefault();authenticate('login',{code:$('loginCode').value,password:$('loginPassword').value});};
  $('activateForm').onsubmit=e=>{e.preventDefault();if($('newPassword').value!==$('confirmPassword').value){authMessage('Hai mật khẩu không khớp.');return;}const data={password:$('newPassword').value,threads:$('threads').value,email:$('profileEmail').value,zalo:$('zalo').value};if(mode==='activate')data.code=$('activateCode').value;authenticate(mode==='activate'?'activate':'register',data);};
  $('copyOwnCode').onclick=async()=>{try{await navigator.clipboard.writeText(user.code);$('copyCodeStatus').textContent='Đã sao chép.';}catch{$('copyCodeStatus').textContent='Không sao chép được. Hãy lưu mã hiển thị.';}};
- $('logout').onclick=async()=>{if(workBusy)return;$('logout').disabled=true;try{await api('logout');location.reload();}catch(e){$('logout').disabled=false;window.alert('Đăng xuất chưa thành công. Vui lòng thử lại.');}};
+ $('logout').onclick=async()=>{if(workBusy||mailBusy)return;$('logout').disabled=true;try{await api('logout');location.reload();}catch(e){$('logout').disabled=false;window.alert('Đăng xuất chưa thành công. Vui lòng thử lại.');}};
+ const mailVault=window.VoteMailVault.init(api,()=>user,v=>{mailBusy=v;$('logout').disabled=workBusy||mailBusy;});
+ $('mailNav').textContent='Kho tài khoản';
  function selectView(view){
+  if(mailBusy&&view!=='mail')return;
   if(view==='leader'&&user?.role!=='leader')return;
-  for(const [key,id] of [['scan','scanView'],['history','historyView'],['ranking','rankingView'],['leader','leaderView']])$(id).hidden=key!==view;
+  for(const [key,id] of [['scan','scanView'],['history','historyView'],['ranking','rankingView'],['leader','leaderView'],['mail','mailView']])$(id).hidden=key!==view;
   for(const button of $('workspaceNav').querySelectorAll('button[data-view]'))button.classList.toggle('active',button.dataset.view===view);
+  if(view==='mail')mailVault.open();else mailVault.close();
   if(view==='history')refreshHistory();if(view==='ranking')refreshRanking();if(view==='leader')refreshLeader();
  }
  for(const button of $('workspaceNav').querySelectorAll('button[data-view]'))button.onclick=()=>selectView(button.dataset.view);
@@ -91,7 +95,7 @@
   catch(e){$('leaderStatus').textContent=e.message;}finally{leaderBusy=false;$('leaderRefresh').disabled=false;}
  }
  const reviewReason={duplicate:'Trùng mã',ocr_error:'OCR lỗi / thiếu thông tin'};
- const reviewState={pending:'Chờ duyệt',approved:'Đã duyệt +5',rejected:'Từ chối'};
+ const reviewState={pending:'Chờ duyệt',approved:'Đã duyệt',rejected:'Từ chối'};
  let currentReview=null,reviewImageLoaded=false;
  async function refreshRanking(){
   $('rankingRefresh').disabled=true;$('rankingStatus').textContent='Đang tải…';
@@ -135,7 +139,7 @@
   const r=currentReview;if(!r||r.status!=='pending')return;
   const fields={order_id:$('reviewOrder').value.trim(),artist:$('reviewArtist').value.trim(),vote_count:$('reviewCount').value.trim(),total_after_vote:$('reviewTotal').value.trim(),voted_at:$('reviewTime').value.trim(),note:$('reviewNote').value.trim()};
   if(decision==='approve'&&!reviewImageLoaded){$('reviewActionMessage').textContent='Tải và xem ảnh trước khi duyệt.';return;}
-  if(decision==='approve'&&(!fields.order_id||!fields.artist||[fields.vote_count,fields.total_after_vote].some(x=>x&&!/^\d+$/.test(x)))){$('reviewActionMessage').textContent='Nhập mã đơn hàng, nghệ sĩ và các số đúng định dạng.';return;}
+  if(decision==='approve'&&(!/^#?\s*[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(fields.order_id)||fields.artist.toUpperCase()!=='CONGB'||fields.vote_count!=='10'||!/^\d+$/.test(fields.total_after_vote)||Number(fields.total_after_vote)>100000000000)){$('reviewActionMessage').textContent='Chỉ duyệt proof của CONGB, gói 10 điểm, có mã đơn và tổng điểm sau vote hợp lệ.';return;}
   if(decision==='reject'&&!fields.note){$('reviewActionMessage').textContent='Nhập lý do từ chối để member biết.';return;}
   reviewButtons(true);$('reviewActionMessage').textContent='Đang xử lý…';
   try{await api('review-decide',{id:r.id,decision,...fields,vote_count:decision==='approve'&&fields.vote_count?Number(fields.vote_count):null,total_after_vote:decision==='approve'&&fields.total_after_vote?Number(fields.total_after_vote):null});$('reviewDialog').close();await refreshLeader();}
