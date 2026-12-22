@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const read=n=>readFileSync(new URL('../public/'+n,import.meta.url),'utf8');
 const delay=()=>new Promise(r=>setTimeout(r,20));
 async function eventually(fn){for(let i=0;i<100;i++){if(fn())return;await delay();}assert.ok(fn(),'Expected UI state not reached');}
-function createUI(role,loggedIn=true){
+function createUI(role,loggedIn=true,globalMatches=[]){
  const dom=new JSDOM(read('index.html'),{url:'https://test.local/',runScripts:'outside-only'});
  const w=dom.window,d=w.document;const actions=[],uploads=[];
  w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w.HTMLImageElement.prototype.decode=async()=>{};
@@ -30,6 +30,7 @@ function createUI(role,loggedIn=true){
    case 'mail-import':data=b.rows.map(r=>({line:r.line,email:r.email,status:'inserted'}));break;
    case 'history':case 'duplicate-history':data=[];break;
    case 'my-summary':data={orders:1,points:5};break;
+   case 'check-orders':if(globalMatches===null)return {ok:false,status:503,json:async()=>({error:'DB unavailable'})};data=b.codes.filter(code=>globalMatches.includes(code));break;
    case 'submit':data=b.rows.map((r,i)=>i===0?{client_id:r.client_id,status:'saved'}:{client_id:r.client_id,status:'review',reason:'duplicate',review_id:'review-id',image_ready:false});break;
    case 'review-upload':data=uploaded?{ready:true}:{ready:false,upload_url:'https://storage.example/signed-url'};break;
    default:throw new Error('Unmocked '+b.action);
@@ -112,5 +113,30 @@ test('extract Vietnamese proof labels and flag missing total / wrong package',as
   assert.match(d.getElementById('proofNote').textContent,/Thiếu hoặc sai tổng điểm/);
   assert.match(d.getElementById('proofNote').textContent,/Gói điểm không phải 10/);
   assert.equal(d.getElementById('vote_count').readOnly,true);
+ }finally{dom.window.close();}
+});
+
+test('single proof with code from another member is flagged globally before saving',async()=>{
+ const {dom,w,d,actions}=createUI('member',true,['TEST001']);
+ try{
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  const input=d.getElementById('file');Object.defineProperty(input,'files',{value:[new w.File(['x'],'old-proof.png',{type:'image/png'})]});input.dispatchEvent(new w.Event('change'));
+  d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
+  assert.deepEqual(actions.find(a=>a.action==='check-orders').codes,['TEST001']);
+  assert.ok(!actions.some(a=>a.action==='submit'));assert.equal(d.getElementById('globalDupCount').textContent,'1');assert.equal(d.getElementById('dupCount').textContent,'0');
+  assert.match(d.getElementById('batchRows').textContent,/Trùng toàn hệ thống/);assert.match(d.getElementById('duplicateDetail').textContent,/kho chung của tất cả Member/);
+  d.getElementById('duplicateFilter').value='global';d.getElementById('duplicateFilter').dispatchEvent(new w.Event('change'));
+  assert.match(d.getElementById('batchRows').textContent,/old-proof.png/);
+ }finally{dom.window.close();}
+});
+test('failed global lookup shows unverified state, no false no-duplicate label',async()=>{
+ const {dom,w,d}=createUI('member',true,null);
+ try{
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  const input=d.getElementById('file');Object.defineProperty(input,'files',{value:[new w.File(['x'],'proof.png',{type:'image/png'})]});input.dispatchEvent(new w.Event('change'));
+  d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
+  assert.match(d.getElementById('batchRows').textContent,/Chưa đối chiếu kho/);
+  assert.match(d.getElementById('err').textContent,/database vẫn kiểm tra trùng toàn hệ thống/);
+  assert.equal(d.getElementById('uniqueCount').textContent,'0');
  }finally{dom.window.close();}
 });

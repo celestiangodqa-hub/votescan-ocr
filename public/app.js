@@ -7,7 +7,7 @@ const stateLabel={pending:'Chờ quét',running:'Đang quét',done:'Đã quét',
 const saveLabels={saved:'Đã lưu · +10 vote',review:'Chờ leader duyệt',upload_pending:'Lỗi tải ảnh · thử lại',approved:'Đã duyệt',rejected:'Từ chối',invalid:'Cần sửa dữ liệu'};
 const settled=j=>['saved','review','upload_pending','approved','rejected'].includes(j.saveStatus);
 const canSave=j=>j.saveStatus==='upload_pending'||(['done','error'].includes(j.state)&&!settled(j)&&j.saveStatus!=='invalid');
-const duplicateLabel={unique:'Không trùng',first:'Bản đầu · có trùng',duplicate:'Trùng mã',missing:'Cần kiểm tra mã'};
+const duplicateLabel={unique:'Chưa trùng hệ thống',first:'Bản đầu · trùng trong lô',duplicate:'Trùng trong lô',global:'Trùng toàn hệ thống',missing:'Cần kiểm tra mã',unchecked:'Chưa đối chiếu kho',saved:'Đã ghi nhận'};
 let dupAnalysis=VoteDuplicates.analyze([]);
 function proofIssues(job){
  if(job.state==='error')return ['OCR không đọc được ảnh'];
@@ -21,10 +21,46 @@ function proofIssues(job){
  if(!job.success)issues.push('Thiếu xác nhận thanh toán thành công');
  return issues;
 }
-function labelFor(job){if(proofIssues(job).length)return 'Cần leader duyệt';const d=dupAnalysis.byId.get(job.id);return d&&duplicateLabel[d.status];}
-function jobalreadyDuplicate(job){return ['review','upload_pending','approved','rejected'].includes(job.saveStatus);}
-function visibleJob(job){const f=$('duplicateFilter').value,d=dupAnalysis.byId.get(job.id);return f==='all'||(f==='ocr'&&proofIssues(job).length>0)||(f==='global'&&jobalreadyDuplicate(job))||(f==='duplicate'&&['first','duplicate'].includes(d?.status))||f===d?.status;}
-function duplicateHint(d){return d?.status==='duplicate'?'Trùng với '+d.firstName+' ('+d.groupSize+' ảnh cùng mã).':d?.status==='first'?'Mã này xuất hiện trong '+d.groupSize+' ảnh. Đây là bản đầu trong danh sách.':d?.status==='missing'?'Không đọc được mã đơn hợp lệ. Ảnh sẽ chuyển Leader kiểm tra khi lưu.':d?.status==='unique'?'Chưa tìm thấy ảnh khác có cùng mã trong danh sách.':'';}
+function globalDuplicate(j){return j.reviewReason==='duplicate'||j.globalStatus==='used';}
+function duplicateFor(j){
+ const d=dupAnalysis.byId.get(j.id);
+ if(['saved','approved'].includes(j.saveStatus))return {...d,status:'saved'};
+ if(globalDuplicate(j))return {...d,status:'global'};
+ if(!d)return null;
+ if(d.status==='unique'&&j.globalStatus!=='new')return {...d,status:'unchecked'};
+ return d;
+}
+function labelFor(j){const d=duplicateFor(j);if(d?.status==='global')return duplicateLabel.global;if(proofIssues(j).length)return 'Cần leader duyệt';return d&&duplicateLabel[d.status];}
+function visibleJob(j){
+ const f=$('duplicateFilter').value,d=duplicateFor(j),local=dupAnalysis.byId.get(j.id);
+ return f==='all'||(f==='ocr'&&proofIssues(j).length>0)||(f==='review'&&['review','upload_pending','approved','rejected'].includes(j.saveStatus))||(f==='duplicate'&&['first','duplicate'].includes(local?.status))||f===d?.status;
+}
+function duplicateHint(d){
+ return d?.status==='global'?'Mã đã được ghi nhận trong kho chung của tất cả Member, không giới hạn ngày hoặc lần tải lên. Khi lưu sẽ kiểm tra lại và chuyển ảnh cho Leader nếu vẫn trùng.':
+ d?.status==='duplicate'?'Trùng với '+d.firstName+' ('+d.groupSize+' ảnh cùng mã).':
+ d?.status==='first'?'Mã này xuất hiện trong '+d.groupSize+' ảnh. Đây là bản đầu trong danh sách.':
+ d?.status==='missing'?'Không đọc được mã đơn hợp lệ. Ảnh sẽ chuyển Leader kiểm tra khi lưu.':
+ d?.status==='unique'?'Chưa tìm thấy mã trong kho chung tại thời điểm kiểm tra. Hệ thống sẽ kiểm tra lại khi lưu.':
+ d?.status==='unchecked'?'Chưa đối chiếu được kho chung. Kết quả sẽ được kiểm tra lại khi lưu.':
+ d?.status==='saved'?'Proof này đã được hệ thống ghi nhận.':'';
+}
+async function checkGlobalOrders(scanJobs){
+ const targets=scanJobs.filter(j=>j.state==='done'&&VoteDuplicates.orderKey(j.result?.order_id));
+ const codes=[...new Set(targets.map(j=>VoteDuplicates.orderKey(j.result.order_id)))];
+ let failed=false;
+ for(let i=0;i<codes.length;i+=100){
+  const chunk=codes.slice(i,i+100),scoped=new Set(chunk);
+  try{
+   const matches=await window.VotePortal.checkOrders(chunk);
+   if(!Array.isArray(matches)||matches.some(c=>typeof c!=='string'||!scoped.has(c)))throw new Error('Dữ liệu đối chiếu không hợp lệ.');
+   const used=new Set(matches);
+   for(const j of targets){const key=VoteDuplicates.orderKey(j.result.order_id);if(scoped.has(key))j.globalStatus=used.has(key)?'used':'new';}
+  }catch(e){failed=true;for(const j of targets)if(scoped.has(VoteDuplicates.orderKey(j.result.order_id)))j.globalStatus='unchecked';}
+  render();
+ }
+ if(failed)showError('Chưa đối chiếu được một số mã với kho chung. Khi bấm Lưu kết quả, database vẫn kiểm tra trùng toàn hệ thống. Bạn cũng có thể quét lại.');
+ return !failed;
+}
 
 function displayProgress(n,message){const p=Math.max(Number($('progress').value)||0,Math.min(100,n));$('progress').value=p;$('percent').textContent=Math.round(p)+'%';$('status').textContent=message;}
 function showError(message){$('err').textContent=message;$('err').hidden=!message;}
@@ -32,7 +68,7 @@ function setBusy(value){busy=value;window.VotePortal.setBusy(value);for(const id
 function selectedJob(){return jobs.find(job=>job.id===selected)||null;}
 function render(){
  dupAnalysis=VoteDuplicates.analyze(jobs);
- $('uniqueCount').textContent=dupAnalysis.unique;$('dupCount').textContent=dupAnalysis.duplicates;$('missingCount').textContent=dupAnalysis.missing;
+ $('uniqueCount').textContent=new Set(jobs.filter(j=>!globalDuplicate(j)&&(j.globalStatus==='new'||j.saveStatus==='saved')).map(j=>VoteDuplicates.orderKey(j.result?.order_id)).filter(Boolean)).size;$('globalDupCount').textContent=jobs.filter(j=>duplicateFor(j)?.status==='global').length;$('dupCount').textContent=dupAnalysis.duplicates;$('missingCount').textContent=dupAnalysis.missing;
  const job=selectedJob(),done=jobs.filter(j=>j.state==='done'),failed=jobs.filter(j=>proofIssues(j).length>0).length;
  $('drop').hidden=!!jobs.length;$('preview').hidden=!jobs.length;$('clear').hidden=!jobs.length;$('batchPanel').hidden=!jobs.length;
  $('fileCount').textContent=jobs.length+' ảnh';$('summary').textContent=done.length+'/'+jobs.length+' ảnh đã quét'+(failed?' · '+failed+' ảnh lỗi':'');
@@ -41,15 +77,16 @@ function render(){
  for(const j of jobs){
   const button=document.createElement('button');button.type='button';button.className='queue-item';button.setAttribute('aria-pressed',j.id===selected);
   const title=document.createElement('span');title.textContent=j.file.name;title.title=j.file.name;
-  const status=document.createElement('span');status.className='queue-status '+j.state;status.textContent=labelFor(j)||stateLabel[j.state];if(dupAnalysis.byId.get(j.id))status.classList.add('check-'+dupAnalysis.byId.get(j.id).status);button.append(title,status);button.onclick=()=>select(j.id);$('queue').append(button);
+  const status=document.createElement('span');status.className='queue-status '+j.state;status.textContent=labelFor(j)||stateLabel[j.state];if(duplicateFor(j))status.classList.add('check-'+duplicateFor(j).status);button.append(title,status);button.onclick=()=>select(j.id);$('queue').append(button);
   if(!visibleJob(j))continue;
-  const d=dupAnalysis.byId.get(j.id);
-  const tr=document.createElement('tr');if(j.id===selected)tr.classList.add('selected');if(d?.status==='duplicate'||d?.status==='first')tr.classList.add('duplicate-row');
+  const d=duplicateFor(j);
+  const tr=document.createElement('tr');if(j.id===selected)tr.classList.add('selected');if(['global','duplicate','first'].includes(d?.status))tr.classList.add('duplicate-row');
   const name=document.createElement('td');const link=document.createElement('button');link.type='button';link.className='file-link';link.textContent=j.file.name;link.onclick=()=>select(j.id);name.append(link);tr.append(name);
   for(const key of ['artist','order_id','vote_count','total_after_vote']){const td=document.createElement('td');td.textContent=j.result?.[key]??'—';tr.append(td);}
   const issues=proofIssues(j);const sc=document.createElement('td');const pill=document.createElement('span');pill.className='pill '+(issues.length?'warn':j.state==='done'?'ok':'');pill.textContent=issues.length?'Cần duyệt':stateLabel[j.state];sc.append(pill);if(issues.length){const h=document.createElement('small');h.className='dup-hint';h.textContent=issues.join(' · ');sc.append(h);}tr.append(sc);
   const dupCell=document.createElement('td');const badge=document.createElement('span');badge.className='pill check-'+(d?.status||'pending');badge.textContent=d?duplicateLabel[d.status]:'—';dupCell.append(badge);
   if(d?.status==='duplicate'||d?.status==='first'){const hint=document.createElement('small');hint.className='dup-hint';hint.textContent=d.status==='duplicate'?'Trùng với '+d.firstName:d.groupSize+' ảnh cùng mã';dupCell.append(hint);}
+  if(d?.status==='global'){const hint=document.createElement('small');hint.className='dup-hint';hint.textContent='Đã có mã trong kho chung';dupCell.append(hint);}
   tr.append(dupCell);
   const savedCell=document.createElement('td'),savedBadge=document.createElement('span');savedBadge.className='pill save-'+(j.saveStatus||'pending');savedBadge.textContent=saveLabels[j.saveStatus]||(['done','error'].includes(j.state)?'Chưa lưu':'—');savedCell.append(savedBadge);if(j.reviewReason){const h=document.createElement('small');h.className='dup-hint';h.textContent=j.reviewReason==='duplicate'?'Trùng mã trên hệ thống':'OCR lỗi / thiếu thông tin';savedCell.append(h);}tr.append(savedCell);
   $('batchRows').append(tr);
@@ -70,7 +107,7 @@ function renderDetails(job){
  $('proofNote').hidden=!(job?.state==='done'||job?.state==='error');
  if(job?.state==='error')$('proofNote').textContent='Không thể quét ảnh này: '+job.error;
  else if(result)$('proofNote').textContent=issues.length?'Ảnh cần duyệt: '+issues.join('; ')+'. Leader sẽ kiểm tra ảnh gốc.':job.success?'Đã nhận diện dòng “Thanh toán thành công”. Đây chỉ là kết quả đọc ảnh, không phải xác thực giao dịch.':'Chưa nhận diện được dòng xác nhận thanh toán thành công.';
- const duplicate=job?dupAnalysis.byId.get(job.id):null;
+ const duplicate=job?duplicateFor(job):null;
  $('duplicateDetail').hidden=!duplicate;$('duplicateDetail').className='duplicate-detail check-'+(duplicate?.status||'pending');$('duplicateDetail').textContent=duplicate?duplicateHint(duplicate):'';
  $('idNote').hidden=!result?.order_id;$('idNote').textContent='Đối chiếu kỹ mã đơn hàng (phân biệt hoa/thường).'+(job?.refined!=null?' Độ tin cậy đọc lại: '+Math.round(job.refined)+'%.':'');
  $('timeNote').hidden=!result||!!result.voted_at;
@@ -184,7 +221,7 @@ $('scan').onclick=async()=>{
  if(!jobs.length||busy)return;
  const scanJobs=jobs.filter(j=>!settled(j));if(!scanJobs.length){showError('Tất cả ảnh đã được lưu. Hãy thêm ảnh mới.');return;}
  showError('');setBusy(true);$('progressWrap').hidden=false;$('progress').value=0;displayProgress(0,'Đang chuẩn bị OCR…');
- for(const job of scanJobs){job.state='pending';delete job.saveStatus;delete job.result;delete job.raw;delete job.confidence;delete job.elapsed;delete job.error;delete job.refined;}
+ for(const job of scanJobs){job.state='pending';delete job.saveStatus;delete job.result;delete job.raw;delete job.confidence;delete job.elapsed;delete job.error;delete job.refined;delete job.globalStatus;}
  render();let worker,index=-1,detailMode=false;const total=scanJobs.length;
  try{
   if(!window.Tesseract)throw new Error('Không tải được thư viện OCR.');
@@ -199,7 +236,9 @@ $('scan').onclick=async()=>{
    catch(e){job.state='error';job.error=e.message||String(e);}
    render();displayProgress(8+92*(index+1)/total,'Đã xử lý '+(index+1)+'/'+total+' ảnh');
   }
-  displayProgress(100,'Đã hoàn thành '+jobs.filter(j=>j.state==='done').length+'/'+total+' ảnh');
+  displayProgress(100,'Đang đối chiếu mã với kho chung…');
+  const checked=await checkGlobalOrders(scanJobs);
+  displayProgress(100,checked?'Đã quét và đối chiếu kho chung':'Đã quét · một số mã chưa đối chiếu được');
  }catch(e){showError('Không thể khởi tạo OCR: '+(e.message||String(e))+'. Bạn có thể thử lại.');$('status').textContent='Quét chưa hoàn tất';}
  finally{if(worker)try{await worker.terminate()}catch{}setBusy(false);if(jobs.length)select(jobs[0].id);render();}
 };

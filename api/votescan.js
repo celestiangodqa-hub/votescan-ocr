@@ -162,6 +162,7 @@ export default async function handler(req,res){
   switch(a){
    case 'me':data=await rpc(c,token,'vs_me');break;
    case 'mail-list':case 'mail-import':case 'mail-secret':case 'mail-mark':case 'mail-daily':case 'mail-errors':data=await mailAction(c,token,body);break;
+   case 'check-orders':if(!Array.isArray(body.codes)||body.codes.length<1||body.codes.length>100||body.codes.some(x=>typeof x!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(x)))fail(400,'Danh sách mã đơn không hợp lệ.');data=await rpc(c,token,'vs_check_orders',{p_codes:body.codes});break;
    case 'submit':if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần lưu tối đa 100 kết quả.');data=await rpc(c,token,'vs_submit',{p_rows:body.rows});break;
    case 'history':data=await rpc(c,token,'vs_history',{p_all:body.all===true,p_offset:getOffset(body.offset)});break;
    case 'my-summary':data=await rpc(c,token,'vs_my_summary');break;

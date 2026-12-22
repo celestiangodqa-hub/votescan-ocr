@@ -18,7 +18,7 @@
   if(grant.ready)return true;
   throw new Error(response.ok?'Ảnh chưa được xác nhận trên kho.':'Không tải được ảnh riêng tư. Thử lại hoặc kiểm tra định dạng/giới hạn dung lượng.');
  }
- window.VotePortal={submit:rows=>api('submit',{rows}),uploadReview,setBusy:v=>{workBusy=v;$('logout').disabled=workBusy||mailBusy;}};
+ window.VotePortal={checkOrders:codes=>api('check-orders',{codes}),submit:rows=>api('submit',{rows}),uploadReview,setBusy:v=>{workBusy=v;$('logout').disabled=workBusy||mailBusy;}};
  function authMessage(message){$('authMessage').textContent=message;$('authMessage').hidden=!message;}
  function switchMode(next){
   mode=next;

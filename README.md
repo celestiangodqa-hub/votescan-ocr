@@ -8,7 +8,7 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 - Tên hiển thị là Threads. Email là thông tin liên hệ tự khai; chưa có bước xác nhận quyền sở hữu email. Mật khẩu do Supabase Auth quản lý; không lưu mật khẩu rõ trong bảng ứng dụng.
 - Chọn nhiều ảnh, quét OCR, đối chiếu mã đơn rồi nhấn **Lưu kết quả**. Một proof có xác nhận thanh toán được OCR nhận diện, mã đúng định dạng, nghệ sĩ và gói điểm hợp lệ, không trùng mã toàn hệ thống sẽ được ghi nhận **+10 vote**. Bắt buộc nhận diện CONGB, gói 10, có tổng điểm sau vote, mã đơn và dòng xác nhận thanh toán.
 - Mã đơn phân biệt chữ hoa/thường; bỏ dấu # đầu mã và khoảng trắng ngoài mã. Thời gian giao dịch có thể trống nếu ảnh không hiển thị; thời gian gửi được lưu riêng theo server. Không có xác minh trực tiếp với Eventista: OCR và khai báo không chứng minh giao dịch thật.
-- Database có khóa duy nhất mã đơn. Gửi lại cùng request không cộng điểm hai lần; ảnh khác cùng mã hoặc ảnh OCR lỗi tạo hồ sơ chờ duyệt, không cộng vote. Chỉ ảnh chờ duyệt được tải lên bucket private (giữ ảnh gốc tối đa 25 MiB, các định dạng thông dụng).
+- Sau khi quét, giao diện đối chiếu qua RPC với toàn bộ mã đã được ghi nhận trong kho chung, không giới hạn thời gian/người nộp; không trả về thông tin người nộp cho Member. Chưa duyệt không giữ chỗ mã. Nếu kết nối lỗi, hiển thị chưa đối chiếu thay vì xác nhận không trùng. Kiểm tra sơ bộ không thay thế kiểm tra khi lưu. Database có khóa duy nhất mã đơn. Gửi lại cùng request không cộng điểm hai lần; ảnh khác cùng mã hoặc ảnh OCR lỗi tạo hồ sơ chờ duyệt, không cộng vote. Chỉ ảnh chờ duyệt được tải lên bucket private (giữ ảnh gốc tối đa 25 MiB, các định dạng thông dụng).
 - Leader xem ảnh, sửa dữ liệu và duyệt hoặc từ chối. Duyệt chỉ thành công nếu đã có ảnh và mã đơn sửa/nhập là duy nhất, nghệ sĩ CONGB, gói 10 và có tổng điểm sau vote; được +10 vote cho người nộp. Không cho phép leader đếm lại một mã đã được tính. Ảnh chờ duyệt đã xử lý vẫn giữ trong bucket phục vụ đối chiếu; chưa thiết lập tự động xóa. Leader nên xóa theo chính sách lưu giữ dữ liệu sau khi không còn cần.
 - Member xem lịch sử cá nhân, hồ sơ cần duyệt và BXH. Leader xem tất cả thành viên, đơn đã lưu, lần nộp trùng, hàng chờ duyệt. BXH chỉ hiện member hoạt động, có tên Threads, số proof và vote, không hiển thị email/số Zalo. Cùng số vote thì đồng hạng.
 - Lỗi tải ảnh có nút Lưu kết quả để thử lại. Không đóng trang hoặc bỏ ảnh đang chờ tải; nếu chưa upload hoàn chỉnh, leader sẽ thấy hồ sơ chưa có ảnh.
@@ -30,6 +30,8 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
    Xem UUID profile trong `public.vs_profiles` nếu cần khóa tài khoản: `update public.vs_profiles set active=false where id='UUID';`.
 
 ## A2. Nâng cấp Supabase đã cài bản V2
+
+**Nếu đã cài V2.2:** chỉ chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó cập nhật code V2.3. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3. Không đổi cấu hình Vercel.
 
 Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
 

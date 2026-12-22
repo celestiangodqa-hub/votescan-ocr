@@ -4,7 +4,7 @@
     if(typeof value!=='string')return null;
     const key=value.trim().replace(/^#\s*/,'').trim();
     // Preserve case and all meaningful characters. Do not equate O/0 or I/l.
-    return /^[A-Za-z0-9][A-Za-z0-9_-]{4,}$/.test(key)?key:null;
+    return /^[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(key)?key:null;
   }
   function analyze(jobs){
     const groups=new Map(),byId=new Map();

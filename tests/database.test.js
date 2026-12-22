@@ -30,7 +30,13 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  assert.equal((await submit([row]))[0].status,'saved');assert.equal((await submit([row]))[0].status,'saved');
  let ownDuplicate=(await submit([{...row,request_id:req(2)}]))[0];assert.equal(ownDuplicate.reason,'duplicate');assert.equal(ownDuplicate.status,'review');
  await assert.rejects(db.query('select public.vs_leader_summary()'));await assert.rejects(db.query('select * from public.vs_profiles'));await assert.rejects(db.query('select public.vs_history(true,0)'));await assert.rejects(db.query('select public.vs_reviews_list(true,0)'));
- await as(2);let duplicate=(await submit([{...row,request_id:req(3)}]))[0];assert.equal(duplicate.reason,'duplicate');assert.equal((await submit([{...row,request_id:req(3)}]))[0].review_id,duplicate.review_id);
+ // Cross-member lookup before submit; case-sensitive and no owner metadata.
+ await as(2);
+ const check=async codes=>(await db.query('select public.vs_check_orders($1::text[]) as a',[codes])).rows[0].a;
+ assert.deepEqual(await check(['JgalBbLGn6Gx','JgalBbLGn6GX','UNKNOWN123']),['JgalBbLGn6Gx']);
+ await assert.rejects(check([]));await assert.rejects(check(Array(101).fill('X1234')));await assert.rejects(check(['#JgalBbLGn6Gx']));
+ await assert.rejects(db.query('select * from public.vs_votes'));
+ let duplicate=(await submit([{...row,request_id:req(3)}]))[0];assert.equal(duplicate.reason,'duplicate');assert.equal((await submit([{...row,request_id:req(3)}]))[0].review_id,duplicate.review_id);
  let error=(await submit([{...row,request_id:req(4),order_id:null,payment_success:false}]))[0];assert.equal(error.reason,'ocr_error');
  assert.equal((await submit([{...row,request_id:req(5),order_id:'#JgalBbLGn6GX',vote_count:10}]))[0].status,'saved');
  await assert.rejects(db.query('select public.vs_review_upload_access($1)',[ownDuplicate.review_id]));assert.equal((await db.query('select public.vs_review_upload_access($1) as a',[error.review_id])).rows[0].a.image_ready,false);
@@ -48,12 +54,13 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  await assert.rejects(db.query("select public.vs_review_decide($1,'approve','NEW123456','CONGB',5,172260,null,'')",[error.review_id]));
  await assert.rejects(db.query("select public.vs_review_decide($1,'approve','NEW123456','CONGB',10,null,null,'')",[error.review_id]));
  let approved=(await db.query("select public.vs_review_decide($1,'approve','NEW123456','CONGB',10,172260,null,'Checked') as a",[error.review_id])).rows[0].a;assert.equal(approved.credited_votes,10);
+ await as(1);assert.deepEqual(await check(['NEW123456','BADPROOF6']),['NEW123456']);await as(0);
  assert.equal((await db.query("select public.vs_review_decide($1,'reject',null,null,null,null,null,'Duplicate') as a",[duplicate.review_id])).rows[0].a.status,'rejected');
  const results=(await db.query('select public.vs_leaderboard() as a')).rows[0].a;assert.equal(results[0].votes,20);assert.equal(results[1].votes,10);assert.equal(results[0].threads,'@person2');
  const summary=(await db.query('select public.vs_leader_summary() as a')).rows[0].a;assert.equal(summary.reduce((a,b)=>a+b.points,0),30);assert.ok(summary.every(m=>m.code));
  await db.exec('reset role');const memberCode=(await db.query('select code from public.vs_profiles where id=$1',[ids[1]])).rows[0].code;
  // Upgrade twice; retain existing votes and verify all private RPCs.
- for(let i=0;i<2;i++)await db.exec(fs.readFileSync(new URL('../sql/08_upgrade_v2.2.sql',import.meta.url),'utf8'));
+ for(let i=0;i<2;i++){await db.exec(fs.readFileSync(new URL('../sql/08_upgrade_v2.2.sql',import.meta.url),'utf8'));await db.exec(fs.readFileSync(new URL('../sql/09_upgrade_v2.3_global_check.sql',import.meta.url),'utf8'));}
  const cipher='v1.'+'x'.repeat(60);const records=[{line:2,email:'mail1@example.com',assignee:memberCode,password_cipher:cipher},{line:3,email:'mail2@example.com',assignee:'@person2',password_cipher:cipher},{line:4,email:'mail3@example.com',assignee:'@unknown',password_cipher:cipher}];
  await db.exec('set role service_role');
  const mr=async(name,args)=>{const marks=args.map((_,i)=>'$'+(i+1)).join(',');return (await db.query('select public.'+name+'('+marks+') as a',args)).rows[0].a;};
@@ -82,7 +89,7 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  assert.equal((await mr('vs_mail_import',[ids[0],JSON.stringify([{...records[0],assignee:'@person2'}]),true]))[0].status,'updated');
  assert.equal((await mr('vs_mail_list',[ids[1],0,''])).total,0);
  await as(1);await assert.rejects(mr('vs_mail_list',[ids[0],0,'']));await assert.rejects(db.query('select * from public.vs_mail_accounts'));
- await db.exec('reset role;set role anon');await assert.rejects(db.query('select public.vs_me()'));await assert.rejects(db.query('select public.vs_generate_codes(\'leader\',1)'));await assert.rejects(db.query('select public.vs_leaderboard()'));
+ await db.exec('reset role;set role anon');await assert.rejects(db.query('select public.vs_me()'));await assert.rejects(db.query('select public.vs_generate_codes(\'leader\',1)'));await assert.rejects(db.query('select public.vs_leaderboard()'));await assert.rejects(db.query("select public.vs_check_orders(array['JgalBbLGn6Gx'])"));
  await db.exec('reset role');await assert.rejects(db.query('insert into auth.users values($1,$2,$3,$4)',['44444444-4444-4444-8444-444444444444','4@example.com',JSON.stringify({votescan_code:codes[0]}),JSON.stringify({threads:'@another',zalo:'0912345678'})]));
  // Reapply upgrade after existing account/vote creation; old 16-character leader code and scores survive.
  await db.exec(fs.readFileSync(new URL('../sql/03_upgrade_self_registration.sql',import.meta.url),'utf8'));
