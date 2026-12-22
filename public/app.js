@@ -137,7 +137,7 @@ function removeSelected(){
 }
 function clear(){
  if(busy)return;if(jobs.some(j=>j.saveStatus==='upload_pending')&&!window.confirm('Có ảnh đang chờ tải lên để leader duyệt. Bạn vẫn muốn bỏ danh sách?'))return; if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;selected=null;jobs=[];$('duplicateFilter').value='all';$('image').removeAttribute('src');$('file').value='';
- $('progressWrap').hidden=true;$('progress').value=0;$('copyStatus').textContent=$('batchCopyStatus').textContent='';showError('');$('saveMessage').textContent='Lưu kết quả để hệ thống kiểm tra mã. Proof hợp lệ +10 vote; ảnh trùng/lỗi chuyển leader duyệt.';$('saveMessage').className='save-message';render();
+ $('progressWrap').hidden=true;$('progress').value=0;$('copyStatus').textContent=$('batchCopyStatus').textContent='';showError('');$('saveMessage').textContent='';$('saveMessage').className='save-message';render();
 }
 $('browse').onclick=e=>{e.stopPropagation();if(!busy)$('file').click()};
 $('drop').onclick=()=>{if(!busy)$('file').click()};$('drop').onkeydown=e=>{if(e.target===$('drop')&&(e.key==='Enter'||e.key===' ')){e.preventDefault();if(!busy)$('file').click()}};
