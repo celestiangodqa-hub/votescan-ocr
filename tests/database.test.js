@@ -95,6 +95,52 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  await db.exec(fs.readFileSync(new URL('../sql/03_upgrade_self_registration.sql',import.meta.url),'utf8'));
  assert.equal((await db.query('select sum(credited_votes)::int as n from public.vs_votes')).rows[0].n,30);
  assert.equal((await db.query('select code from public.vs_profiles where id=$1',[ids[0]])).rows[0].code,codes[0]);
+ // V2.4 migration over the live V2.3 schema: leave history, accounts, and old reviews untouched.
+ const oldRows=(await db.query('select * from public.vs_votes order by order_id')).rows;
+ const oldReviews=(await db.query('select * from public.vs_reviews order by id')).rows;
+ const migration24=fs.readFileSync(new URL('../sql/10_upgrade_v2.4_no_package.sql',import.meta.url),'utf8');
+ await db.exec(migration24);await db.exec(migration24);
+ assert.deepEqual((await db.query('select * from public.vs_votes order by order_id')).rows,oldRows);
+ assert.deepEqual((await db.query('select * from public.vs_reviews order by id')).rows,oldReviews);
+ // No package key, null, other number, nonsensical legacy payload all earn exactly 10.
+ const {vote_count:_ignored,...noPackage}=row;
+ await as(1);
+ const examples=[{}, {vote_count:null},{vote_count:5},{vote_count:100},{vote_count:'not a number'}];
+ for(let i=0;i<examples.length;i++){
+  const proof={...noPackage,...examples[i],order_id:'V24ORDER'+i,request_id:req(20+i)};
+  assert.equal((await submit([proof]))[0].status,'saved');
+  assert.equal((await submit([proof]))[0].status,'saved');
+ }
+ assert.equal((await db.query('select public.vs_my_summary() as a')).rows[0].a.points,60);
+ await as(2);
+ assert.deepEqual(await check(['V24ORDER0','JgalBbLGn6Gx','NOEXIST99']),['JgalBbLGn6Gx','V24ORDER0']);
+ const newDuplicate=(await submit([{...noPackage,order_id:'V24ORDER0',request_id:req(30)}]))[0];
+ assert.equal(newDuplicate.reason,'duplicate');
+ for(const [i,change] of [[31,{artist:'OTHER'}],[32,{total_after_vote:null}],[33,{payment_success:false}],[34,{order_id:null}]]){
+  assert.equal((await submit([{...noPackage,order_id:'V24INVALID'+i,...change,request_id:req(i)}]))[0].reason,'ocr_error');
+ }
+ const review=(await submit([{...noPackage,request_id:req(35),order_id:'V24MANUAL',total_after_vote:null}]))[0];
+ assert.equal(review.reason,'ocr_error');
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','V24MANUAL','CONGB',null,172260,null,'')",[review.review_id]));
+ await as(0);
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','V24MANUAL','CONGB',null,172260,null,'')",[review.review_id]));
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id in ($1,$2)',[review.review_id,newDuplicate.review_id]);
+ await as(0);
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','V24ORDER0','CONGB',null,172260,null,'')",[newDuplicate.review_id]));
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','V24MANUAL','OTHER',null,172260,null,'')",[review.review_id]));
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','V24MANUAL','CONGB',null,null,null,'')",[review.review_id]));
+ assert.equal((await db.query("select public.vs_review_decide($1,'approve','V24MANUAL','CONGB',null,172260,null,'Checked') as a",[review.review_id])).rows[0].a.credited_votes,10);
+ // A pre-upgrade review created solely because its package was not 10 can be approved now.
+ const pendingOld=oldReviews.find(r=>r.order_id==='BADPROOF7');assert.ok(pendingOld);
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id=$1',[pendingOld.id]);
+ await as(0);assert.equal((await db.query("select public.vs_review_decide($1,'approve','BADPROOF7','CONGB',null,172260,null,'Checked') as a",[pendingOld.id])).rows[0].a.credited_votes,10);
+ const leaderboard24=(await db.query('select public.vs_leaderboard() as a')).rows[0].a;
+ assert.equal(leaderboard24.reduce((sum,r)=>sum+r.votes,0),100);
+ await db.exec('reset role');
+ const newRows=(await db.query("select credited_votes,vote_count from public.vs_votes where order_id like 'V24%'")).rows;
+ assert.equal(newRows.length,6);assert.ok(newRows.every(r=>r.credited_votes===10&&r.vote_count===null));
+ assert.deepEqual((await db.query('select * from public.vs_votes where order_id=any($1::text[]) order by order_id',[oldRows.map(r=>r.order_id)])).rows,oldRows);
+ await db.exec('set role anon');await assert.rejects(db.query("select public.vs_submit('[]'::jsonb)"));await db.exec('reset role');
  console.log('PASS SQL: auto registration, distinct six-character codes, legacy leader code, rate limit, upgrade,  one-time invites, role checks, fixed credit 10, global duplicates, pending upload authorization, manual approve/reject, duplicate rejection, leaderboard, idempotency, privacy');
  await db.close();
 });
@@ -117,6 +163,8 @@ test('upgrade from old 16-character constraint preserves existing member and pro
   const migration=fs.readFileSync(new URL('../sql/03_upgrade_self_registration.sql',import.meta.url),'utf8');
   await db.exec(migration);await db.exec(migration);await db.exec(fs.readFileSync(new URL('../sql/08_upgrade_v2.2.sql',import.meta.url),'utf8'));
   assert.equal((await db.query('select code from public.vs_profiles where id=$1',[id])).rows[0].code,'AABBCCDDEEFF1234');
+  assert.equal((await db.query("select credited_votes from public.vs_votes where order_id='LegacyProof123'")).rows[0].credited_votes,5);
+  await db.exec(fs.readFileSync(new URL('../sql/10_upgrade_v2.4_no_package.sql',import.meta.url),'utf8'));
   assert.equal((await db.query("select credited_votes from public.vs_votes where order_id='LegacyProof123'")).rows[0].credited_votes,5);
   const newId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   await db.query('insert into auth.users values($1,$2,$3,$4)',[newId,'new@example.com',JSON.stringify({votescan_registration:'member'}),JSON.stringify({threads:'@new',zalo:'0912345678'})]);

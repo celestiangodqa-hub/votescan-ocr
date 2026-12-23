@@ -6,17 +6,17 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 - Member tự đăng ký bằng email, Threads, Zalo và mật khẩu (ít nhất 10 ký tự, tối đa 72 byte). Database tự sinh mã 6 ký tự duy nhất, tự đăng nhập và hiển thị mã để lưu lại; không cần mã mời. Leader dùng mã kích hoạt 16 ký tự do SQL cấp. Mã cũ 16 ký tự tiếp tục đăng nhập/kích hoạt; không thay đổi tài khoản hiện có. Không cho tự chọn role.
 - Tên hiển thị là Threads. Email là thông tin liên hệ tự khai; chưa có bước xác nhận quyền sở hữu email. Mật khẩu do Supabase Auth quản lý; không lưu mật khẩu rõ trong bảng ứng dụng.
-- Chọn nhiều ảnh, quét OCR, đối chiếu mã đơn rồi nhấn **Lưu kết quả**. Một proof có xác nhận thanh toán được OCR nhận diện, mã đúng định dạng, nghệ sĩ và gói điểm hợp lệ, không trùng mã toàn hệ thống sẽ được ghi nhận **+10 vote**. Bắt buộc nhận diện CONGB, gói 10, có tổng điểm sau vote, mã đơn và dòng xác nhận thanh toán.
+- Chọn nhiều ảnh, quét OCR, đối chiếu mã đơn rồi nhấn **Lưu kết quả**. Một proof có xác nhận thanh toán được OCR nhận diện, mã đúng định dạng, nghệ sĩ hợp lệ, không trùng mã toàn hệ thống sẽ được ghi nhận **+10 vote**. Bắt buộc nhận diện CONGB, có tổng điểm sau vote, mã đơn và dòng xác nhận thanh toán. Không trích xuất hoặc yêu cầu gói điểm; credit cố định 10.
 - Mã đơn phân biệt chữ hoa/thường; bỏ dấu # đầu mã và khoảng trắng ngoài mã. Thời gian giao dịch có thể trống nếu ảnh không hiển thị; thời gian gửi được lưu riêng theo server. Không có xác minh trực tiếp với Eventista: OCR và khai báo không chứng minh giao dịch thật.
 - Sau khi quét, giao diện đối chiếu qua RPC với toàn bộ mã đã được ghi nhận trong kho chung, không giới hạn thời gian/người nộp; không trả về thông tin người nộp cho Member. Chưa duyệt không giữ chỗ mã. Nếu kết nối lỗi, hiển thị chưa đối chiếu thay vì xác nhận không trùng. Kiểm tra sơ bộ không thay thế kiểm tra khi lưu. Database có khóa duy nhất mã đơn. Gửi lại cùng request không cộng điểm hai lần; ảnh khác cùng mã hoặc ảnh OCR lỗi tạo hồ sơ chờ duyệt, không cộng vote. Chỉ ảnh chờ duyệt được tải lên bucket private (giữ ảnh gốc tối đa 25 MiB, các định dạng thông dụng).
-- Leader xem ảnh, sửa dữ liệu và duyệt hoặc từ chối. Duyệt chỉ thành công nếu đã có ảnh và mã đơn sửa/nhập là duy nhất, nghệ sĩ CONGB, gói 10 và có tổng điểm sau vote; được +10 vote cho người nộp. Không cho phép leader đếm lại một mã đã được tính. Ảnh chờ duyệt đã xử lý vẫn giữ trong bucket phục vụ đối chiếu; chưa thiết lập tự động xóa. Leader nên xóa theo chính sách lưu giữ dữ liệu sau khi không còn cần.
+- Leader xem ảnh, sửa dữ liệu và duyệt hoặc từ chối. Duyệt chỉ thành công nếu đã có ảnh và mã đơn sửa/nhập là duy nhất, nghệ sĩ CONGB và có tổng điểm sau vote; được +10 vote cho người nộp. Không cho phép leader đếm lại một mã đã được tính. Ảnh chờ duyệt đã xử lý vẫn giữ trong bucket phục vụ đối chiếu; chưa thiết lập tự động xóa. Leader nên xóa theo chính sách lưu giữ dữ liệu sau khi không còn cần.
 - Member xem lịch sử cá nhân, hồ sơ cần duyệt và BXH. Leader xem tất cả thành viên, đơn đã lưu, lần nộp trùng, hàng chờ duyệt. BXH chỉ hiện member hoạt động, có tên Threads, số proof và vote, không hiển thị email/số Zalo. Cùng số vote thì đồng hạng.
 - Lỗi tải ảnh có nút Lưu kết quả để thử lại. Không đóng trang hoặc bỏ ảnh đang chờ tải; nếu chưa upload hoàn chỉnh, leader sẽ thấy hồ sơ chưa có ảnh.
 
 ## A. Tạo Supabase project mới
 
 1. Vào https://supabase.com/dashboard/ và tạo project mới, không chạy SQL trên database vote cũ.
-2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới.
+2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` để áp dụng luật mới.
 3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. Website cho Member tự đăng ký qua API Vercel (Auth Admin), không dùng đăng ký trực tiếp Supabase. Email do member tự khai được admin-confirm; chưa xác minh quyền sở hữu. Có giới hạn cơ bản 20 lần đăng ký thành công/không thành công hợp lệ mỗi giờ theo IP băm HMAC; chưa có CAPTCHA, không ngăn bot phân tán.
 4. Tạo code trong SQL Editor:
    ```sql
@@ -31,9 +31,11 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 ## A2. Nâng cấp Supabase đã cài bản V2
 
-**Nếu đã cài V2.2:** chỉ chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó cập nhật code V2.3. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3. Không đổi cấu hình Vercel.
+**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi cập nhật code V2.4. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
 
-Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
+**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và cập nhật code V2.4. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3 và V2.4. Không đổi cấu hình Vercel.
+
+Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09 và 10, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
 
 Điểm đã ghi nhận trước nâng cấp giữ nguyên; proof được chấp nhận sau nâng cấp cộng 10 vote. Không tự cộng lại điểm của proof lịch sử. Leader duyệt proof lỗi cũ sau nâng cấp dùng luật mới.
 
