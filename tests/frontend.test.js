@@ -12,6 +12,7 @@ function createUI(role,loggedIn=true,globalMatches=[]){
  w.confirm=()=>true;w.alert=()=>{};
  if(!w.crypto.randomUUID)w.crypto.randomUUID=()=> 'aaaaaaaa-aaaa-4aaa-8aaa-'+Math.random().toString().slice(2,14).padEnd(12,'0');
  let uploaded=false;
+ let kpiTarget=10;const testToday=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
  w.fetch=async (url,options)=>{
   if(String(url).startsWith('https://storage.example/')){uploads.push(url);uploaded=true;return {ok:true};}
   const b=JSON.parse(options.body);actions.push(b);
@@ -23,7 +24,8 @@ function createUI(role,loggedIn=true,globalMatches=[]){
    case 'leader-summary':data=[{threads:'@member',role:'member',email:'m@example.com',zalo:'0912345678',orders:3,points:15,duplicate_orders:1,active:true}];break;
    case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'}]:[];break;
    case 'mail-list':data={date:'2026-12-22',total:1,rows:[{id:'mail-id',email:'account@example.com',assignee:'@test',assignee_code:'K7TX9M',daily_status:'ready'}]};break;
-   case 'mail-daily':data={date:b.day||'2026-12-22',rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30}]};break;
+   case 'mail-daily':data={date:b.day||testToday,today:testToday,rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30,kpi_mail:(!b.day||b.day===testToday)?kpiTarget:5}]};break;
+   case 'mail-kpi-set':if(role!=='leader')return {ok:false,status:403,json:async()=>({error:'Leader only'})};kpiTarget=b.target_mail;data={code:b.member_code,kpi_mail:kpiTarget,effective_from:testToday};break;
    case 'mail-errors':data=[];break;
    case 'mail-secret':data={password:'ExamplePass'};break;
    case 'mail-mark':data={status:b.status,date:'2026-12-22'};break;
@@ -238,5 +240,40 @@ test('choose past proof date, reject future, submit entire batch and lock date',
   await eventually(()=>d.getElementById('mailDayLabel').textContent.includes(past));
   assert.ok(actions.some(a=>a.action==='mail-daily'&&a.day===past));
   assert.match(d.getElementById('mailListTitle').textContent,/hôm nay/);
+ }finally{dom.window.close();}
+});
+
+test('leader sets, increases and removes daily mail KPI in existing tab; past read only',async()=>{
+ const {dom,w,d,actions}=createUI('leader');try{
+  await eventually(()=>!d.getElementById('leaderNav').hidden);d.getElementById('mailNav').click();
+  await eventually(()=>d.querySelector('#mailDailyRows .kpi-form'));
+  assert.equal(d.getElementById('memberKpi').hidden,true);
+  const setKpi=async value=>{
+   const form=d.querySelector('#mailDailyRows .kpi-form'),input=form.querySelector('input');
+   input.value=String(value);form.dispatchEvent(new w.Event('submit',{cancelable:true}));
+   await eventually(()=>actions.some(a=>a.action==='mail-kpi-set'&&a.target_mail===value));
+   await eventually(()=>d.querySelector('#mailDailyRows .kpi-form input')!==input&&!d.querySelector('#mailDailyRows .kpi-save').disabled);
+  };
+  assert.equal(d.querySelector('#mailDailyRows .kpi-form input').value,'10');
+  await setKpi(20);assert.match(d.getElementById('mailDailyRows').textContent,/5%/);assert.match(d.getElementById('mailDailyRows').textContent,/Còn thiếu 19 mail/);
+  assert.equal(d.getElementById('mailExpected').textContent,'5');
+  await setKpi(25);assert.match(d.getElementById('mailDailyRows').textContent,/4%/);
+  await setKpi(0);assert.equal(d.getElementById('leaderKpiSummary').textContent,'Chưa đặt KPI');
+  assert.equal(actions.filter(a=>a.action==='mail-kpi-set').length,3);
+  assert.ok(actions.filter(a=>a.action==='mail-kpi-set').every(a=>a.member_code==='K7TX9M'&&!('day' in a)));
+  const day=d.getElementById('mailDay');day.value=new Date(new Date(day.max+'T12:00:00Z').getTime()-86400000).toISOString().slice(0,10);day.dispatchEvent(new w.Event('change'));
+  await eventually(()=>d.getElementById('leaderKpiHint').textContent.includes('chỉ xem'));
+  assert.equal(d.querySelector('#mailDailyRows .kpi-form'),null);assert.match(d.getElementById('mailDailyRows').textContent,/20%/);
+ }finally{dom.window.close();}
+});
+test('member sees own fixed mail KPI, remaining target and proof/vote equivalents',async()=>{
+ const {dom,d,actions}=createUI('member');try{
+  await eventually(()=>!d.getElementById('scanView').hidden);d.getElementById('mailNav').click();
+  await eventually(()=>d.getElementById('memberKpiCount').textContent.includes('1 / 10'));
+  assert.equal(d.getElementById('memberKpi').hidden,false);assert.equal(d.getElementById('memberKpiPercent').textContent,'10%');
+  assert.match(d.getElementById('memberKpiDetails').textContent,/Còn thiếu 9 mail/);assert.match(d.getElementById('memberKpiDetails').textContent,/50 proof/);assert.match(d.getElementById('memberKpiDetails').textContent,/500 vote/);
+  assert.equal(d.getElementById('mailExpected').textContent,'5');
+  assert.equal(d.getElementById('mailDailyLeader').hidden,true);assert.equal(d.querySelector('.kpi-form'),null);
+  assert.ok(!actions.some(a=>a.action==='mail-kpi-set'));
  }finally{dom.window.close();}
 });

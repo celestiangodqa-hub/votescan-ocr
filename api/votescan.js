@@ -121,6 +121,12 @@ async function mailAction(c,token,body){
   if(!validUUID(body.id)||!['done','error'].includes(body.status))fail(400,'Trạng thái tài khoản không hợp lệ.');
   return mailRpc(c,'vs_mail_mark',{p_actor:actor,p_id:body.id,p_status:body.status,p_reason:clean(body.reason)||null,p_note:clean(body.note).slice(0,500)});
  }
+ if(body.action==='mail-kpi-set'){
+  if(p.role!=='leader')fail(403,'Chỉ Leader được đặt KPI.');
+  const code=clean(body.member_code).toUpperCase();
+  if(!/^[A-Z0-9]{6,16}$/.test(code)||!Number.isInteger(body.target_mail)||body.target_mail<0||body.target_mail>100000)fail(400,'KPI phải là số nguyên từ 0 đến 100.000 và Member phải hợp lệ.');
+  return mailRpc(c,'vs_mail_set_kpi',{p_actor:actor,p_member_code:code,p_target:body.target_mail});
+ }
  if(body.action==='mail-daily')return mailRpc(c,'vs_mail_daily_summary',{p_actor:actor,p_day:day});
  if(body.action==='mail-errors')return mailRpc(c,'vs_mail_errors',{p_actor:actor,p_day:day,p_offset:getOffset(body.offset)});
  if(body.action==='mail-list')return mailRpc(c,'vs_mail_list',{p_actor:actor,p_offset:getOffset(body.offset),p_query:clean(body.query).slice(0,254)});
@@ -161,7 +167,7 @@ export default async function handler(req,res){
   const token=await sessionFor(c,req,res);let data;
   switch(a){
    case 'me':data=await rpc(c,token,'vs_me');break;
-   case 'mail-list':case 'mail-import':case 'mail-secret':case 'mail-mark':case 'mail-daily':case 'mail-errors':data=await mailAction(c,token,body);break;
+   case 'mail-list':case 'mail-import':case 'mail-secret':case 'mail-mark':case 'mail-daily':case 'mail-errors':case 'mail-kpi-set':data=await mailAction(c,token,body);break;
    case 'check-orders':if(!Array.isArray(body.codes)||body.codes.length<1||body.codes.length>100||body.codes.some(x=>typeof x!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(x)))fail(400,'Danh sách mã đơn không hợp lệ.');data=await rpc(c,token,'vs_check_orders',{p_codes:body.codes});break;
    case 'submit':if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần lưu tối đa 100 kết quả.');data=await rpc(c,token,'vs_submit_dated',{p_rows:body.rows});break;
    case 'history':data=await rpc(c,token,'vs_history',{p_all:body.all===true,p_offset:getOffset(body.offset)});break;

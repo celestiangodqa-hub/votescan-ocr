@@ -16,7 +16,7 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 ## A. Tạo Supabase project mới
 
 1. Vào https://supabase.com/dashboard/ và tạo project mới, không chạy SQL trên database vote cũ.
-2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` và `sql/11_upgrade_v2.5_proof_date.sql` theo thứ tự.
+2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` , `sql/11_upgrade_v2.5_proof_date.sql` và `sql/12_upgrade_v2.6_mail_kpi.sql` theo thứ tự.
 3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. Website cho Member tự đăng ký qua API Vercel (Auth Admin), không dùng đăng ký trực tiếp Supabase. Email do member tự khai được admin-confirm; chưa xác minh quyền sở hữu. Có giới hạn cơ bản 20 lần đăng ký thành công/không thành công hợp lệ mỗi giờ theo IP băm HMAC; chưa có CAPTCHA, không ngăn bot phân tán.
 4. Tạo code trong SQL Editor:
    ```sql
@@ -31,13 +31,15 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 ## A2. Nâng cấp Supabase đã cài bản V2
 
-**Nếu đã cài V2.4:** chạy `sql/11_upgrade_v2.5_proof_date.sql` rồi cập nhật code V2.5. Giữ nguyên tất cả dữ liệu và giờ nộp cũ. Không chạy lại migration 01–10 sau file 11.
+**Nếu đã cài V2.5:** chạy `sql/12_upgrade_v2.6_mail_kpi.sql` trong SQL Editor rồi cập nhật code V2.6. KPI áp dụng từ ngày Leader đặt đến khi đổi, theo giờ Việt Nam. Không chạy migration 01–11 sau migration 12.
 
-**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi chạy file 11 và cập nhật code V2.5. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
+**Nếu đã cài V2.4:** chạy `sql/11_upgrade_v2.5_proof_date.sql` rồi chạy file 12 và cập nhật code V2.6. Giữ nguyên tất cả dữ liệu và giờ nộp cũ. Không chạy lại migration 01–10 sau file 11.
 
-**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và tiếp tục chạy file 11 trước khi cập nhật code V2.5. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3, V2.4 và V2.5. Không đổi cấu hình Vercel.
+**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi chạy file 11 và file 12 rồi cập nhật code V2.6. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
 
-Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09, 10 và 11, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
+**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và tiếp tục chạy file 11 và 12 trước khi cập nhật code V2.6. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3, V2.4, V2.5 và V2.6. Không đổi cấu hình Vercel.
+
+Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09, 10, 11 và 12, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
 
 Điểm đã ghi nhận trước nâng cấp giữ nguyên; proof được chấp nhận sau nâng cấp cộng 10 vote. Không tự cộng lại điểm của proof lịch sử. Leader duyệt proof lỗi cũ sau nâng cấp dùng luật mới.
 
@@ -94,6 +96,12 @@ Dùng mã đăng nhập thực của Member để tránh trùng tên. Hệ thố
 Member bấm **Hoàn thành** khi đã xong hoặc **Báo lỗi** chọn vô hiệu hóa/sai mật khẩu/lỗi khác. Một email chỉ hoàn thành một lần/ngày, kể cả chuyển cho Member khác; hoàn thành rồi được ẩn khỏi danh sách mặc định, có thể bật hiện. Ngày mới (00:00 giờ Việt Nam, UTC+7), tài khoản lại sẵn sàng; lịch sử không bị xóa. Mail lỗi có thể thử lại và hoàn thành, báo lỗi còn được ghi trong lịch sử ngày. Leader xem tiến độ từng Member và danh sách lỗi theo ngày, có thể nhập lại CSV với cùng email và mật khẩu đúng.
 
 Mục tiêu proof = số mail hoàn thành × 5. Đối chiếu proof hợp lệ theo **ngày tính vote** do Member chọn trước khi lưu lô ảnh (giờ Việt Nam, mặc định hôm nay, không chọn tương lai). Proof duyệt muộn vẫn tính vào ngày đã chọn. Thời điểm upload thực tế là dữ liệu riêng; lịch sử cũ giữ đúng ngày thống kê trước nâng cấp. Member và Leader có thể chọn ngày xem tiến độ; nút Hoàn thành/Báo lỗi mail vẫn áp dụng hôm nay; hiển thị thiếu/thừa, chờ duyệt và số vote. Không chặn lưu proof vì Member có thể nộp trước khi bấm hoàn thành; Leader kiểm tra chênh lệch. Không ghép từng proof với email vì ảnh không hiển thị email. Không tính ảnh trùng/lỗi chưa duyệt.
+
+### KPI số mail/ngày
+
+Trong Kho mail → Tiến độ trong ngày, Leader chọn hôm nay, nhập KPI số mail/ngày của từng Member rồi bấm Lưu. Mục tiêu cố định cho hôm nay và các ngày tiếp theo; thay đổi bắt đầu từ ngày chỉnh sửa (UTC+7), không hồi tố ngày trước. Trong cùng một ngày, giá trị mới nhất là mục tiêu của cả ngày. Nhập 0 để bỏ KPI. Nếu chưa đặt KPI thì không tính vào tỷ lệ người đạt KPI.
+
+Member thấy số mail hoàn thành / KPI, tỷ lệ, số còn thiếu hoặc vượt, mục tiêu proof = KPI × 5 và vote tương ứng = KPI × 50. Trong ngày, KPI của Member được tải lại khi mở Kho tài khoản, bấm Làm mới hoặc khoảng 30 giây trong khi đang mở tab. KPI không auto giao thêm mail, không chặn nộp proof và không đổi phép đối chiếu proof thực tế = mail đã hoàn thành × 5. Leader có thể xem KPI lịch sử nhưng không sửa trực tiếp ngày trước. Reset kho mail/proof không xóa cấu hình KPI.
 
 ## D. Kiểm tra vận hành
 

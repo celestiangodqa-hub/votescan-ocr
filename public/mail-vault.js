@@ -69,6 +69,8 @@
  function init(api,profile,setBusy){
   let pending=[],parseErrors=[],report=[],importing=false,listBusy=false,offset=0,total=0,query='',generation=0,active=false,fileGeneration=0,dayTicket=0,errorOffset=0,selectedError=null,listedDay=null,dayTimer=null;
   const isLeader=()=>profile()?.role==='leader';
+  let kpiSaving=false;
+  const fmtNumber=n=>Number(n).toLocaleString('vi-VN');
   function errorsView(errors){
    report=errors;$('mailReport').hidden=!errors.length;
    $('mailErrors').replaceChildren();$('mailErrors').hidden=!errors.length;
@@ -119,6 +121,54 @@
   };
   function dayVN(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
   function difference(r){return r.proofs===r.expected?'Đủ':r.proofs<r.expected?'Thiếu '+(r.expected-r.proofs):'Thừa '+(r.proofs-r.expected);}
+  function kpiValue(r){
+   return Number.isInteger(Number(r?.kpi_mail))&&Number(r?.kpi_mail)>0?Number(r.kpi_mail):0;
+  }
+  function kpiText(done,target){
+   return done===target?'Đạt KPI':done>target?'Vượt '+fmtNumber(done-target)+' mail':'Còn thiếu '+fmtNumber(target-done)+' mail';
+  }
+  function renderMemberKpi(r){
+   const container=$('memberKpi'),target=kpiValue(r),done=Number(r?.done||0);
+   container.hidden=isLeader();
+   const configured=target>0;
+   $('memberKpiCount').textContent=configured?fmtNumber(done)+' / '+fmtNumber(target)+' mail':'Chưa đặt KPI';
+   $('memberKpiPercent').textContent=configured?Math.round(done/target*100)+'%':'';
+   const progress=$('memberKpiProgress');progress.hidden=!configured;progress.value=configured?Math.min(100,done/target*100):0;
+   $('memberKpiDetails').textContent=configured?kpiText(done,target)+' · Mục tiêu tương ứng '+fmtNumber(target*5)+' proof · '+fmtNumber(target*50)+' vote':'';
+  }
+  function addKpiCell(row,r,editable){
+   const td=addCell(row,''),target=kpiValue(r);
+   if(!editable){td.textContent=target?fmtNumber(target):'Chưa đặt';return;}
+   const form=document.createElement('form');form.className='kpi-form';
+   const input=document.createElement('input');input.type='number';input.min='0';input.max='100000';input.step='1';input.required=true;input.value=String(target);input.setAttribute('aria-label','KPI mail/ngày của '+r.threads);
+   const button=document.createElement('button');button.type='submit';button.className='secondary kpi-save';button.textContent='Lưu';button.setAttribute('aria-label','Lưu KPI của '+r.threads);button.disabled=kpiSaving;
+   form.append(input,button);td.append(form);
+   form.onsubmit=async e=>{
+    e.preventDefault();if(!active||!isLeader()||kpiSaving)return;
+    const value=Number(input.value);
+    if(!input.checkValidity()||!Number.isInteger(value)||value<0||value>100000){$('mailKpiStatus').textContent='KPI phải là số nguyên từ 0 đến 100.000.';return;}
+    if(value===target){$('mailKpiStatus').textContent='KPI của '+r.threads+' không đổi.';return;}
+    kpiSaving=true;input.disabled=true;for(const b of $('mailDailyRows').querySelectorAll('.kpi-save'))b.disabled=true;
+    $('mailKpiStatus').textContent='Đang lưu KPI…';
+    try{
+     const updated=await api('mail-kpi-set',{member_code:r.code,target_mail:value});
+     if(active){
+      $('mailKpiStatus').textContent=value?'Đã đặt KPI '+fmtNumber(value)+' mail/ngày cho '+r.threads+' từ '+updated.effective_from+'.':'Đã bỏ KPI của '+r.threads+' từ hôm nay.';
+      await loadDaily();
+     }
+    }catch(error){if(active)$('mailKpiStatus').textContent=error.message;}
+    finally{kpiSaving=false;input.disabled=false;for(const b of $('mailDailyRows').querySelectorAll('.kpi-save'))b.disabled=false;}
+   };
+  }
+  function addKpiProgress(row,r){
+   const td=addCell(row,''),target=kpiValue(r),done=Number(r.done||0);
+   if(!target){td.textContent='—';return;}
+   const wrap=document.createElement('div');wrap.className='kpi-row-progress'+(done>=target?' met':'');
+   const strong=document.createElement('strong');strong.textContent=Math.round(done/target*100)+'%';
+   const bar=document.createElement('progress');bar.max=100;bar.value=Math.min(100,done/target*100);bar.setAttribute('aria-label','Tiến độ KPI của '+r.threads);
+   const note=document.createElement('small');note.textContent=kpiText(done,target);
+   wrap.append(strong,bar,note);td.append(wrap);
+  }
   async function loadDaily(){
    if(!active)return;
    const ticket=++dayTicket,day=$('mailDay').value||null;
@@ -129,8 +179,18 @@
     for(const [id,k] of [['mailDone','done'],['mailExpected','expected'],['mailProofs','proofs'],['mailErrorCount','errors']])$(id).textContent=sums[k];
     $('mailReconcile').textContent=isLeader()?summary.rows.filter(r=>r.proofs!==r.expected).length+' Member chưa khớp proof/mail · '+sums.pending+' proof chờ duyệt.':difference(sums)+' proof · '+sums.pending+' ảnh chờ duyệt · '+sums.points+' vote được ghi nhận cho ngày này. Mỗi mail hoàn thành cần 5 ảnh hợp lệ.';
     $('mailDailyRows').replaceChildren();
+    renderMemberKpi(summary.rows[0]);
     if(isLeader()){
-     for(const r of summary.rows){const tr=document.createElement('tr');for(const v of [r.threads+' · '+r.code,r.done,r.expected,r.proofs,r.pending,difference(r),r.errors,r.points])addCell(tr,v);$('mailDailyRows').append(tr);}
+     const supported=summary.rows.every(r=>Object.prototype.hasOwnProperty.call(r,'kpi_mail'));
+     const editable=supported&&summary.date===(summary.today||dayVN());
+     const targets=summary.rows.filter(r=>kpiValue(r)>0),met=targets.filter(r=>Number(r.done)>=kpiValue(r)).length;
+     $('leaderKpiSummary').textContent=targets.length?met+'/'+targets.length+' Member đạt KPI':'Chưa đặt KPI';
+     $('leaderKpiHint').textContent=!supported?'Chạy SQL nâng cấp KPI (file 12) trước khi đặt mục tiêu.':editable?'Nhập KPI mail/ngày, lưu áp dụng từ hôm nay. 0 = bỏ KPI.':'Ngày trước chỉ xem; chọn hôm nay để chỉnh KPI.';
+     for(const r of summary.rows){
+      const tr=document.createElement('tr');addCell(tr,r.threads+' · '+r.code);addKpiCell(tr,r,editable);addCell(tr,r.done);addKpiProgress(tr,r);
+      for(const v of [r.expected,r.proofs,r.pending,difference(r),r.errors,r.points])addCell(tr,v);
+      $('mailDailyRows').append(tr);
+     }
      errorOffset=0;$('mailErrorRows').replaceChildren();await loadErrors(ticket);
     }
    }catch(e){if(ticket===dayTicket)$('mailReconcile').textContent=e.message;}
@@ -143,7 +203,7 @@
    errorOffset+=result.length;$('mailErrorMore').hidden=result.length<100;
    if(!errorOffset){const tr=document.createElement('tr'),td=addCell(tr,'Chưa có báo lỗi trong ngày này.');td.colSpan=5;$('mailErrorRows').append(tr);}
   }
-  $('mailDay').onchange=()=>{const input=$('mailDay');input.max=dayVN();if(!input.value||input.value>input.max)input.value=input.max;loadDaily();};
+  $('mailDay').onchange=()=>{$('mailKpiStatus').textContent='';const input=$('mailDay');input.max=dayVN();if(!input.value||input.value>input.max)input.value=input.max;loadDaily();};
   $('mailErrorMore').onclick=async()=>{try{await loadErrors();}catch(e){$('mailReconcile').textContent=e.message;}};
   $('mailShowDone').onchange=()=>{for(const tr of $('mailRows').children)tr.hidden=tr.dataset.done==='true'&&!$('mailShowDone').checked&&!isLeader();};
   function showErrorForm(a){selectedError=a;$('mailErrorIdentity').textContent=a.email;$('mailErrorForm').reset();$('mailErrorMessage').textContent='';$('mailErrorDialog').showModal();}
@@ -194,7 +254,7 @@
   }
   $('mailRefresh').onclick=()=>{load(true);loadDaily();};$('mailMore').onclick=()=>load(false);$('mailSearchForm').onsubmit=e=>{e.preventDefault();load(true);};
   return {open(){
-   active=true;const leader=isLeader();$('mailDayPicker').hidden=false;$('mailDailyLeader').hidden=!leader;$('mailShowDoneBox').hidden=leader;$('mailDay').max=dayVN();$('mailDay').value=dayVN();$('mailShowDone').checked=false;clearInterval(dayTimer);dayTimer=setInterval(()=>{if(active&&listedDay!==dayVN()){$('mailDay').max=dayVN();if($('mailDay').value===listedDay)$('mailDay').value=dayVN();load(true);loadDaily();}},30000);loadDaily();$('mailImportPanel').hidden=!leader;$('mailOwnerHeader').hidden=!leader;$('mailNav').textContent=leader?'Kho mail':'Kho tài khoản';$('mailTitle').textContent=leader?'Kho mail':'Kho tài khoản của tôi';$('mailListTitle').textContent=leader?'Danh sách tài khoản đã giao hôm nay':'Tài khoản được giao hôm nay';$('mailSubtitle').textContent=leader?'Nhập CSV và giao tài khoản cho Member.':'';$('mailSubtitle').hidden=!leader;$('mailSearch').placeholder=leader?'Tìm email, mã hoặc tên Threads':'Tìm email';load(true);
+   active=true;const leader=isLeader();$('memberKpi').hidden=leader;$('mailKpiStatus').textContent='';$('mailDayPicker').hidden=false;$('mailDailyLeader').hidden=!leader;$('mailShowDoneBox').hidden=leader;$('mailDay').max=dayVN();$('mailDay').value=dayVN();$('mailShowDone').checked=false;clearInterval(dayTimer);dayTimer=setInterval(()=>{if(active&&listedDay!==dayVN()){$('mailDay').max=dayVN();if($('mailDay').value===listedDay)$('mailDay').value=dayVN();load(true);loadDaily();}else if(active&&!isLeader())loadDaily();},30000);loadDaily();$('mailImportPanel').hidden=!leader;$('mailOwnerHeader').hidden=!leader;$('mailNav').textContent=leader?'Kho mail':'Kho tài khoản';$('mailTitle').textContent=leader?'Kho mail':'Kho tài khoản của tôi';$('mailListTitle').textContent=leader?'Danh sách tài khoản đã giao hôm nay':'Tài khoản được giao hôm nay';$('mailSubtitle').textContent=leader?'Nhập CSV và giao tài khoản cho Member.':'';$('mailSubtitle').hidden=!leader;$('mailSearch').placeholder=leader?'Tìm email, mã hoặc tên Threads':'Tìm email';load(true);
   },close(){active=false;clearInterval(dayTimer);dayTicket++;if($('mailErrorDialog').open)$('mailErrorDialog').close();generation++;listBusy=false;clearRows();$('mailMore').hidden=true;if(!importing)clearFile();}};
  }
  window.VoteMailVault={parseCsv,init};
