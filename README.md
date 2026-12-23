@@ -16,7 +16,7 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 ## A. Tạo Supabase project mới
 
 1. Vào https://supabase.com/dashboard/ và tạo project mới, không chạy SQL trên database vote cũ.
-2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` để áp dụng luật mới.
+2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` và `sql/11_upgrade_v2.5_proof_date.sql` theo thứ tự.
 3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. Website cho Member tự đăng ký qua API Vercel (Auth Admin), không dùng đăng ký trực tiếp Supabase. Email do member tự khai được admin-confirm; chưa xác minh quyền sở hữu. Có giới hạn cơ bản 20 lần đăng ký thành công/không thành công hợp lệ mỗi giờ theo IP băm HMAC; chưa có CAPTCHA, không ngăn bot phân tán.
 4. Tạo code trong SQL Editor:
    ```sql
@@ -31,11 +31,13 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 ## A2. Nâng cấp Supabase đã cài bản V2
 
-**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi cập nhật code V2.4. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
+**Nếu đã cài V2.4:** chạy `sql/11_upgrade_v2.5_proof_date.sql` rồi cập nhật code V2.5. Giữ nguyên tất cả dữ liệu và giờ nộp cũ. Không chạy lại migration 01–10 sau file 11.
 
-**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và cập nhật code V2.4. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3 và V2.4. Không đổi cấu hình Vercel.
+**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi chạy file 11 và cập nhật code V2.5. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
 
-Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09 và 10, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
+**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và tiếp tục chạy file 11 trước khi cập nhật code V2.5. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3, V2.4 và V2.5. Không đổi cấu hình Vercel.
+
+Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09, 10 và 11, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
 
 Điểm đã ghi nhận trước nâng cấp giữ nguyên; proof được chấp nhận sau nâng cấp cộng 10 vote. Không tự cộng lại điểm của proof lịch sử. Leader duyệt proof lỗi cũ sau nâng cấp dùng luật mới.
 
@@ -91,7 +93,7 @@ Dùng mã đăng nhập thực của Member để tránh trùng tên. Hệ thố
 
 Member bấm **Hoàn thành** khi đã xong hoặc **Báo lỗi** chọn vô hiệu hóa/sai mật khẩu/lỗi khác. Một email chỉ hoàn thành một lần/ngày, kể cả chuyển cho Member khác; hoàn thành rồi được ẩn khỏi danh sách mặc định, có thể bật hiện. Ngày mới (00:00 giờ Việt Nam, UTC+7), tài khoản lại sẵn sàng; lịch sử không bị xóa. Mail lỗi có thể thử lại và hoàn thành, báo lỗi còn được ghi trong lịch sử ngày. Leader xem tiến độ từng Member và danh sách lỗi theo ngày, có thể nhập lại CSV với cùng email và mật khẩu đúng.
 
-Mục tiêu proof = số mail hoàn thành × 5. Đối chiếu proof hợp lệ theo **ngày nộp** (proof duyệt muộn tính vào ngày nộp ban đầu); hiển thị thiếu/thừa, chờ duyệt và số vote. Không chặn lưu proof vì Member có thể nộp trước khi bấm hoàn thành; Leader kiểm tra chênh lệch. Không ghép từng proof với email vì ảnh không hiển thị email. Không tính ảnh trùng/lỗi chưa duyệt.
+Mục tiêu proof = số mail hoàn thành × 5. Đối chiếu proof hợp lệ theo **ngày tính vote** do Member chọn trước khi lưu lô ảnh (giờ Việt Nam, mặc định hôm nay, không chọn tương lai). Proof duyệt muộn vẫn tính vào ngày đã chọn. Thời điểm upload thực tế là dữ liệu riêng; lịch sử cũ giữ đúng ngày thống kê trước nâng cấp. Member và Leader có thể chọn ngày xem tiến độ; nút Hoàn thành/Báo lỗi mail vẫn áp dụng hôm nay; hiển thị thiếu/thừa, chờ duyệt và số vote. Không chặn lưu proof vì Member có thể nộp trước khi bấm hoàn thành; Leader kiểm tra chênh lệch. Không ghép từng proof với email vì ảnh không hiển thị email. Không tính ảnh trùng/lỗi chưa duyệt.
 
 ## D. Kiểm tra vận hành
 

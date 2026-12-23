@@ -141,6 +141,53 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  assert.equal(newRows.length,6);assert.ok(newRows.every(r=>r.credited_votes===10&&r.vote_count===null));
  assert.deepEqual((await db.query('select * from public.vs_votes where order_id=any($1::text[]) order by order_id',[oldRows.map(r=>r.order_id)])).rows,oldRows);
  await db.exec('set role anon');await assert.rejects(db.query("select public.vs_submit('[]'::jsonb)"));await db.exec('reset role');
+ // V2.5: migration preserves historical daily totals, including late approvals.
+ await db.exec('reset role');
+ const dates=(await db.query("select to_char(now() at time zone 'Asia/Ho_Chi_Minh','YYYY-MM-DD') today, to_char((now() at time zone 'Asia/Ho_Chi_Minh')::date-1,'YYYY-MM-DD') yesterday, to_char((now() at time zone 'Asia/Ho_Chi_Minh')::date-2,'YYYY-MM-DD') earlier, to_char((now() at time zone 'Asia/Ho_Chi_Minh')::date+1,'YYYY-MM-DD') tomorrow")).rows[0];
+ // Simulate older uploads of an auto proof and an already approved review.
+ await db.query("update public.vs_votes set submitted_at=now()-interval '2 days' where order_id='JgalBbLGn6Gx'");
+ await db.query("update public.vs_reviews set created_at=now()-interval '2 days' where approved_order_id='NEW123456'");
+ await db.exec('set role service_role');
+ const prior={};for(const day of [dates.today,dates.yesterday,dates.earlier])prior[day]=await mr('vs_mail_daily_summary',[ids[0],day]);
+ await db.exec('reset role');
+ const migration25=fs.readFileSync(new URL('../sql/11_upgrade_v2.5_proof_date.sql',import.meta.url),'utf8');
+ await db.exec(migration25);await db.exec(migration25);
+ await db.exec('set role service_role');
+ for(const day of [dates.today,dates.yesterday,dates.earlier])assert.deepEqual(await mr('vs_mail_daily_summary',[ids[0],day]),prior[day]);
+ await as(1);
+ const submitDated=async rows=>(await db.query('select public.vs_submit_dated($1::jsonb) as a',[JSON.stringify(rows)])).rows[0].a;
+ const past={...noPackage,request_id:req(50),order_id:'V25PAST001',proof_date:dates.yesterday};
+ let savedPast=(await submitDated([past]))[0];assert.equal(savedPast.status,'saved');assert.equal(savedPast.proof_date,dates.yesterday);
+ assert.equal((await submitDated([{...past,proof_date:dates.today}]))[0].proof_date,dates.yesterday);
+ const pendingPast=(await submitDated([{...past,request_id:req(51),order_id:'V25PAST002',total_after_vote:null}]))[0];
+ assert.equal(pendingPast.status,'review');assert.equal(pendingPast.proof_date,dates.yesterday);
+ const yesterdayHistory=(await db.query('select public.vs_history(false,0) as a')).rows[0].a.find(r=>r.order_id==='V25PAST001');
+ assert.equal(yesterdayHistory.proof_date,dates.yesterday);
+ assert.equal(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(yesterdayHistory.uploaded_at)),dates.today);
+ for(const proof_date of [dates.tomorrow,'2025-02-30','xxx','']){
+  await assert.rejects(submitDated([{...past,request_id:req(52),order_id:'V25INVALID',proof_date}]),/INVALID_PROOF_DATE/);
+ }
+ // Pending proof and finished proof accrue to selected historical date, never today.
+ await db.exec('reset role;set role service_role');
+ let oldDay=(await mr('vs_mail_daily_summary',[ids[1],dates.yesterday])).rows[0];
+ assert.equal(oldDay.proofs,1);assert.equal(oldDay.pending,1);assert.equal(oldDay.points,10);
+ let currentDay=(await mr('vs_mail_daily_summary',[ids[1],dates.today])).rows[0];
+ const priorMember=prior[dates.today].rows.find(r=>r.threads==='@person1');
+ assert.equal(currentDay.proofs,priorMember.proofs);assert.equal(currentDay.points,priorMember.points);
+ await as(2);
+ const dupePast=(await submitDated([{...past,request_id:req(53),proof_date:dates.earlier}]))[0];assert.equal(dupePast.reason,'duplicate');
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id=$1',[pendingPast.review_id]);
+ await as(0);
+ assert.equal((await db.query("select public.vs_review_decide($1,'approve','V25PAST002','CONGB',null,172260,null,'checked') as a",[pendingPast.review_id])).rows[0].a.credited_votes,10);
+ const afterApprove=(await db.query('select public.vs_history(true,0) as a')).rows[0].a.find(r=>r.order_id==='V25PAST002');assert.equal(afterApprove.proof_date,dates.yesterday);
+ await db.exec('reset role;set role service_role');oldDay=(await mr('vs_mail_daily_summary',[ids[1],dates.yesterday])).rows[0];
+ assert.equal(oldDay.proofs,2);assert.equal(oldDay.pending,0);assert.equal(oldDay.points,20);
+ currentDay=(await mr('vs_mail_daily_summary',[ids[1],dates.today])).rows[0];assert.equal(currentDay.points,priorMember.points);
+ await as(1);
+ assert.equal((await submitDated([{...noPackage,request_id:req(54),order_id:'V25TODAY'}]))[0].proof_date,dates.today);
+ await db.exec('reset role');await db.exec(migration25);
+ assert.equal((await db.query("select proof_date::text as day from public.vs_votes where order_id='V25PAST001'")).rows[0].day,dates.yesterday);
+ await db.exec('set role anon');await assert.rejects(db.query("select public.vs_submit_dated('[]'::jsonb)"));await db.exec('reset role');
  console.log('PASS SQL: auto registration, distinct six-character codes, legacy leader code, rate limit, upgrade,  one-time invites, role checks, fixed credit 10, global duplicates, pending upload authorization, manual approve/reject, duplicate rejection, leaderboard, idempotency, privacy');
  await db.close();
 });

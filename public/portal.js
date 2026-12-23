@@ -66,16 +66,16 @@
  function append(id,values){const row=document.createElement('tr');for(const v of values){const td=document.createElement('td');td.textContent=v??'—';row.append(td);}$(id).append(row);}
  function empty(id,cols){if(!$(id).children.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=cols;td.textContent='Chưa có dữ liệu.';tr.append(td);$(id).append(tr);}}
  async function loadRows(type,reset){
-  const configs={history:{body:'historyRows',status:'historyStatus',more:'historyMore',cols:6,action:'history',all:false},all:{body:'allHistoryRows',status:'allHistoryStatus',more:'allHistoryMore',cols:7,action:'history',all:true},duplicates:{body:'globalDuplicateRows',status:'duplicatesStatus',more:'duplicateMore',cols:5,action:'duplicate-history'}};
+  const configs={history:{body:'historyRows',status:'historyStatus',more:'historyMore',cols:6,action:'history',all:false},all:{body:'allHistoryRows',status:'allHistoryStatus',more:'allHistoryMore',cols:8,action:'history',all:true},duplicates:{body:'globalDuplicateRows',status:'duplicatesStatus',more:'duplicateMore',cols:5,action:'duplicate-history'}};
   const c=configs[type];if(reset){offsets[type]=0;$(c.body).replaceChildren();}
   $(c.more).disabled=true;$(c.status).textContent='Đang tải…';
   try{
    const rows=await api(c.action,{offset:offsets[type],all:c.all});for(const v of rows){
-    if(type==='history')append(c.body,['#'+v.order_id,v.artist,fmt(v.vote_count),fmt(v.credited_votes),v.voted_at,date(v.submitted_at)]);
-    else if(type==='all')append(c.body,[v.threads,'#'+v.order_id,v.artist,fmt(v.credited_votes),v.voted_at,v.payment_success?'Có':'Chưa đọc được',date(v.submitted_at)]);
+    if(type==='history')append(c.body,['#'+v.order_id,v.artist,fmt(v.credited_votes),v.proof_date,v.voted_at,date(v.uploaded_at||v.submitted_at)]);
+    else if(type==='all')append(c.body,[v.threads,'#'+v.order_id,v.artist,fmt(v.credited_votes),v.proof_date,v.voted_at,v.payment_success?'Có':'Chưa đọc được',date(v.uploaded_at||v.submitted_at)]);
     else append(c.body,['#'+v.order_id,v.original_threads,v.attempted_threads,fmt(v.attempts),date(v.last_attempt_at)]);
    }
-   offsets[type]+=rows.length;$(c.status).textContent='Đã tải '+offsets[type]+' dòng · Giờ lưu: Việt Nam (UTC+7)';$(c.more).hidden=rows.length<100;empty(c.body,c.cols);
+   offsets[type]+=rows.length;$(c.status).textContent='Đã tải '+offsets[type]+' dòng · Múi giờ Việt Nam (UTC+7)';$(c.more).hidden=rows.length<100;empty(c.body,c.cols);
   }catch(e){$(c.status).textContent=e.message;}finally{$(c.more).disabled=false;}
  }
  async function refreshHistory(){
@@ -110,11 +110,11 @@
    const rows=await api('reviews',{all,offset:offsets[k]});
    for(const r of rows){
     if(all){
-     append(body,[r.threads,r.order_id?'#'+r.order_id:'—',reviewReason[r.reason],r.original_threads,r.image_ready?'Đã lưu ảnh':'Chưa có ảnh',reviewState[r.status]]);
+     append(body,[r.threads,r.order_id?'#'+r.order_id:'—',r.proof_date,reviewReason[r.reason],r.original_threads,r.image_ready?'Đã lưu ảnh':'Chưa có ảnh',reviewState[r.status]]);
      const td=document.createElement('td'),button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=r.status==='pending'?'Rà soát':'Xem';button.onclick=()=>openReview(r);td.append(button);$(body).lastElementChild.append(td);
-    }else append(body,[r.order_id?'#'+r.order_id:'—',reviewReason[r.reason],r.image_ready?'Đã lưu ảnh':'Chưa tải xong',reviewState[r.status],r.approved_order_id?'#'+r.approved_order_id:'—',r.note]);
+    }else append(body,[r.order_id?'#'+r.order_id:'—',r.proof_date,reviewReason[r.reason],r.image_ready?'Đã lưu ảnh':'Chưa tải xong',reviewState[r.status],r.approved_order_id?'#'+r.approved_order_id:'—',r.note]);
    }
-   offsets[k]+=rows.length;$(status).textContent='Đã tải '+offsets[k]+' hồ sơ';$(more).hidden=rows.length<100;empty(body,all?7:6);
+   offsets[k]+=rows.length;$(status).textContent='Đã tải '+offsets[k]+' hồ sơ';$(more).hidden=rows.length<100;empty(body,all?8:7);
   }catch(e){$(status).textContent=e.message;}finally{$(more).disabled=false;}
  }
  function reviewButtons(disabled){$('reviewApprove').disabled=disabled||!reviewImageLoaded||!currentReview?.image_ready||currentReview?.status!=='pending';$('reviewReject').disabled=disabled||currentReview?.status!=='pending';$('reviewReloadImage').disabled=disabled;}
@@ -128,7 +128,8 @@
  }
  function openReview(r){
   currentReview=r;reviewImageLoaded=false;$('reviewIdentity').textContent=r.threads+' · '+reviewReason[r.reason]+' · '+reviewState[r.status];
-  $('reviewOrder').value=r.approved_order_id||r.order_id||'';$('reviewArtist').value=r.artist||'';$('reviewCount').value=r.vote_count??'';$('reviewTotal').value=r.total_after_vote??'';$('reviewTime').value=r.voted_at||'';$('reviewNote').value=r.note||'';$('reviewActionMessage').textContent='';
+  $('reviewProofDate').textContent='Ngày tính vote: '+(r.proof_date||'—')+' · Nộp: '+date(r.created_at);
+  $('reviewOrder').value=r.approved_order_id||r.order_id||'';$('reviewArtist').value=r.artist||'';$('reviewTotal').value=r.total_after_vote??'';$('reviewTime').value=r.voted_at||'';$('reviewNote').value=r.note||'';$('reviewActionMessage').textContent='';
   for(const field of $('reviewForm').querySelectorAll('input,textarea'))field.disabled=r.status!=='pending';
   reviewButtons(false);$('reviewDialog').showModal();loadReviewImage();
  }
@@ -137,12 +138,12 @@
  $('reviewReloadImage').onclick=loadReviewImage;
  async function decide(decision){
   const r=currentReview;if(!r||r.status!=='pending')return;
-  const fields={order_id:$('reviewOrder').value.trim(),artist:$('reviewArtist').value.trim(),vote_count:$('reviewCount').value.trim(),total_after_vote:$('reviewTotal').value.trim(),voted_at:$('reviewTime').value.trim(),note:$('reviewNote').value.trim()};
+  const fields={order_id:$('reviewOrder').value.trim(),artist:$('reviewArtist').value.trim(),total_after_vote:$('reviewTotal').value.trim(),voted_at:$('reviewTime').value.trim(),note:$('reviewNote').value.trim()};
   if(decision==='approve'&&!reviewImageLoaded){$('reviewActionMessage').textContent='Tải và xem ảnh trước khi duyệt.';return;}
-  if(decision==='approve'&&(!/^#?\s*[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(fields.order_id)||fields.artist.toUpperCase()!=='CONGB'||fields.vote_count!=='10'||!/^\d+$/.test(fields.total_after_vote)||Number(fields.total_after_vote)>100000000000)){$('reviewActionMessage').textContent='Chỉ duyệt proof của CONGB, gói 10 điểm, có mã đơn và tổng điểm sau vote hợp lệ.';return;}
+  if(decision==='approve'&&(!/^#?\s*[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(fields.order_id)||fields.artist.toUpperCase()!=='CONGB'||!/^\d+$/.test(fields.total_after_vote)||Number(fields.total_after_vote)>100000000000)){$('reviewActionMessage').textContent='Chỉ duyệt proof của CONGB có mã đơn và tổng điểm sau vote hợp lệ.';return;}
   if(decision==='reject'&&!fields.note){$('reviewActionMessage').textContent='Nhập lý do từ chối để member biết.';return;}
   reviewButtons(true);$('reviewActionMessage').textContent='Đang xử lý…';
-  try{await api('review-decide',{id:r.id,decision,...fields,vote_count:decision==='approve'&&fields.vote_count?Number(fields.vote_count):null,total_after_vote:decision==='approve'&&fields.total_after_vote?Number(fields.total_after_vote):null});$('reviewDialog').close();await refreshLeader();}
+  try{await api('review-decide',{id:r.id,decision,...fields,total_after_vote:decision==='approve'&&fields.total_after_vote?Number(fields.total_after_vote):null});$('reviewDialog').close();await refreshLeader();}
   catch(e){$('reviewActionMessage').textContent=e.message;reviewButtons(false);}
  }
  $('reviewApprove').onclick=()=>decide('approve');$('reviewReject').onclick=()=>decide('reject');

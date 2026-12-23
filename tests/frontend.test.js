@@ -23,7 +23,7 @@ function createUI(role,loggedIn=true,globalMatches=[]){
    case 'leader-summary':data=[{threads:'@member',role:'member',email:'m@example.com',zalo:'0912345678',orders:3,points:15,duplicate_orders:1,active:true}];break;
    case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'}]:[];break;
    case 'mail-list':data={date:'2026-12-22',total:1,rows:[{id:'mail-id',email:'account@example.com',assignee:'@test',assignee_code:'K7TX9M',daily_status:'ready'}]};break;
-   case 'mail-daily':data={date:'2026-12-22',rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30}]};break;
+   case 'mail-daily':data={date:b.day||'2026-12-22',rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30}]};break;
    case 'mail-errors':data=[];break;
    case 'mail-secret':data={password:'ExamplePass'};break;
    case 'mail-mark':data={status:b.status,date:'2026-12-22'};break;
@@ -31,7 +31,7 @@ function createUI(role,loggedIn=true,globalMatches=[]){
    case 'history':case 'duplicate-history':data=[];break;
    case 'my-summary':data={orders:1,points:5};break;
    case 'check-orders':if(globalMatches===null)return {ok:false,status:503,json:async()=>({error:'DB unavailable'})};data=b.codes.filter(code=>globalMatches.includes(code));break;
-   case 'submit':data=b.rows.map((r,i)=>i===0?{client_id:r.client_id,status:'saved'}:{client_id:r.client_id,status:'review',reason:'duplicate',review_id:'review-id',image_ready:false});break;
+   case 'submit':data=b.rows.map((r,i)=>i===0?{client_id:r.client_id,status:'saved',proof_date:r.proof_date}:{client_id:r.client_id,proof_date:r.proof_date,status:'review',reason:'duplicate',review_id:'review-id',image_ready:false});break;
    case 'review-upload':data=uploaded?{ready:true}:{ready:false,upload_url:'https://storage.example/signed-url'};break;
    default:throw new Error('Unmocked '+b.action);
   }
@@ -117,14 +117,14 @@ test('extract proof without package, ignore other packages; missing total still 
   await eventually(()=>!d.getElementById('scanView').hidden);
   assert.equal(d.getElementById('vote_count'),null);
   assert.equal(d.getElementById('reviewCount'),null);
-  assert.equal(d.querySelector('#batchPanel thead tr').children.length,7);
-  assert.equal(d.querySelector('#historyView thead tr').children.length,5);
+  assert.equal(d.querySelector('#batchPanel thead tr').children.length,8);
+  assert.equal(d.querySelector('#historyView thead tr').children.length,6);
   let ocrText=validText;
   w.Tesseract.createWorker=async()=>({setParameters:async()=>{},recognize:async()=>({data:{text:ocrText,confidence:92,blocks:[]}}),terminate:async()=>{}});
   function pick(name){const input=d.getElementById('file');Object.defineProperty(input,'files',{value:[new w.File(['x'],name,{type:'image/png'})],configurable:true});input.dispatchEvent(new w.Event('change'));}
   pick('no-package.png');d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
   assert.equal(d.getElementById('resultStatus').textContent,'Đủ điều kiện OCR');
-  assert.equal(d.getElementById('batchRows').firstElementChild.children.length,7);
+  assert.equal(d.getElementById('batchRows').firstElementChild.children.length,8);
   d.getElementById('saveAll').click();await eventually(()=>d.getElementById('saveMessage').textContent.includes('1 proof xác nhận lưu'));
   assert.equal('vote_count' in actions.find(x=>x.action==='submit').rows[0],false);assert.equal(uploads.length,0);
   d.getElementById('clear').click();
@@ -213,5 +213,30 @@ test('theme toggle replaces indicator, remembers choice and keeps original photo
    assert.equal(refreshed.window.document.documentElement.dataset.theme,'light');
    assert.equal(refreshed.window.localStorage.getItem('congb-interface-theme'),'light');
   }finally{refreshed.window.close();}
+ }finally{dom.window.close();}
+});
+
+test('choose past proof date, reject future, submit entire batch and lock date',async()=>{
+ const {dom,w,d,actions}=createUI('member');
+ try{
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  const input=d.getElementById('proofDate');
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  assert.equal(input.value,today);assert.equal(input.max,today);
+  const file=d.getElementById('file');Object.defineProperty(file,'files',{value:[new w.File(['x'],'yesterday.png',{type:'image/png'}),new w.File(['y'],'yesterday2.png',{type:'image/png'})]});file.dispatchEvent(new w.Event('change'));
+  d.getElementById('scan').click();await eventually(()=>!d.getElementById('saveAll').disabled);
+  input.value='9999-12-31';input.dispatchEvent(new w.Event('change'));d.getElementById('saveAll').click();
+  assert.ok(!actions.some(a=>a.action==='submit'));assert.match(d.getElementById('err').textContent,/không được sau hôm nay/);
+  const past=new Date(new Date(today+'T12:00:00Z').getTime()-86400000).toISOString().slice(0,10);input.value=past;input.dispatchEvent(new w.Event('change'));
+  assert.match(d.getElementById('batchRows').textContent,new RegExp(past));
+  d.getElementById('saveAll').click();await eventually(()=>d.getElementById('saveMessage').textContent.includes('ảnh chờ duyệt'));
+  assert.ok(actions.find(a=>a.action==='submit').rows.every(r=>r.proof_date===past));
+  assert.equal(input.disabled,true);assert.equal(input.value,past);
+  d.getElementById('clear').click();assert.equal(input.disabled,false);assert.equal(input.value,today);
+  d.getElementById('mailNav').click();await eventually(()=>!d.getElementById('mailDayPicker').hidden&&actions.some(a=>a.action==='mail-daily'));
+  const day=d.getElementById('mailDay');day.value=past;day.dispatchEvent(new w.Event('change'));
+  await eventually(()=>d.getElementById('mailDayLabel').textContent.includes(past));
+  assert.ok(actions.some(a=>a.action==='mail-daily'&&a.day===past));
+  assert.match(d.getElementById('mailListTitle').textContent,/hôm nay/);
  }finally{dom.window.close();}
 });

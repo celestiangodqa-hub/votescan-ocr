@@ -33,7 +33,7 @@ async function sessionFor(c,req,res){
 }
 async function rpc(c,token,name,args={}){
  const {data,error}=await client(c,c.anon,token).rpc(name,args);
- if(error){if(error.code==='42501')fail(403,'Không có quyền truy cập hoặc tài khoản đã bị khóa.');if(error.code==='PGRST301')fail(401,'Phiên đăng nhập hết hạn.');if(error.code==='23505')fail(409,'Mã đơn đã được tính vote cho tài khoản khác hoặc đã lưu. Không thể duyệt trùng.');if(error.code==='22023')fail(400,'Hồ sơ chưa đủ ảnh/dữ liệu hoặc đã được xử lý.');fail(500,'Không thể xử lý yêu cầu. Kiểm tra cấu hình SQL và thử lại.');}
+ if(error){if(error.code==='PGRST202'&&name==='vs_submit_dated')fail(503,'Cần chạy SQL nâng cấp ngày tính vote (file 11) trước khi lưu.');if(error.code==='42501')fail(403,'Không có quyền truy cập hoặc tài khoản đã bị khóa.');if(error.code==='PGRST301')fail(401,'Phiên đăng nhập hết hạn.');if(error.code==='23505')fail(409,'Mã đơn đã được tính vote cho tài khoản khác hoặc đã lưu. Không thể duyệt trùng.');if(error.code==='22023'&&error.message==='INVALID_PROOF_DATE')fail(400,'Ngày tính vote không hợp lệ hoặc sau hôm nay (giờ Việt Nam).');if(error.code==='22023')fail(400,'Hồ sơ chưa đủ ảnh/dữ liệu hoặc đã được xử lý.');fail(500,'Không thể xử lý yêu cầu. Kiểm tra cấu hình SQL và thử lại.');}
  return data;
 }
 async function signIn(c,res,email,password){
@@ -163,7 +163,7 @@ export default async function handler(req,res){
    case 'me':data=await rpc(c,token,'vs_me');break;
    case 'mail-list':case 'mail-import':case 'mail-secret':case 'mail-mark':case 'mail-daily':case 'mail-errors':data=await mailAction(c,token,body);break;
    case 'check-orders':if(!Array.isArray(body.codes)||body.codes.length<1||body.codes.length>100||body.codes.some(x=>typeof x!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(x)))fail(400,'Danh sách mã đơn không hợp lệ.');data=await rpc(c,token,'vs_check_orders',{p_codes:body.codes});break;
-   case 'submit':if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần lưu tối đa 100 kết quả.');data=await rpc(c,token,'vs_submit',{p_rows:body.rows});break;
+   case 'submit':if(!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>100)fail(400,'Mỗi lần lưu tối đa 100 kết quả.');data=await rpc(c,token,'vs_submit_dated',{p_rows:body.rows});break;
    case 'history':data=await rpc(c,token,'vs_history',{p_all:body.all===true,p_offset:getOffset(body.offset)});break;
    case 'my-summary':data=await rpc(c,token,'vs_my_summary');break;
    case 'leader-summary':data=await rpc(c,token,'vs_leader_summary');break;

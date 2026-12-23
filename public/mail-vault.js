@@ -121,7 +121,7 @@
   function difference(r){return r.proofs===r.expected?'Đủ':r.proofs<r.expected?'Thiếu '+(r.expected-r.proofs):'Thừa '+(r.proofs-r.expected);}
   async function loadDaily(){
    if(!active)return;
-   const ticket=++dayTicket,day=isLeader()?$('mailDay').value||null:null;
+   const ticket=++dayTicket,day=$('mailDay').value||null;
    try{
     const summary=await api('mail-daily',{day});if(ticket!==dayTicket||!active)return;
     $('mailDayLabel').textContent=summary.date+' · Múi giờ Việt Nam (UTC+7)';
@@ -143,7 +143,7 @@
    errorOffset+=result.length;$('mailErrorMore').hidden=result.length<100;
    if(!errorOffset){const tr=document.createElement('tr'),td=addCell(tr,'Chưa có báo lỗi trong ngày này.');td.colSpan=5;$('mailErrorRows').append(tr);}
   }
-  $('mailDay').onchange=loadDaily;
+  $('mailDay').onchange=()=>{const input=$('mailDay');input.max=dayVN();if(!input.value||input.value>input.max)input.value=input.max;loadDaily();};
   $('mailErrorMore').onclick=async()=>{try{await loadErrors();}catch(e){$('mailReconcile').textContent=e.message;}};
   $('mailShowDone').onchange=()=>{for(const tr of $('mailRows').children)tr.hidden=tr.dataset.done==='true'&&!$('mailShowDone').checked&&!isLeader();};
   function showErrorForm(a){selectedError=a;$('mailErrorIdentity').textContent=a.email;$('mailErrorForm').reset();$('mailErrorMessage').textContent='';$('mailErrorDialog').showModal();}
@@ -194,7 +194,7 @@
   }
   $('mailRefresh').onclick=()=>{load(true);loadDaily();};$('mailMore').onclick=()=>load(false);$('mailSearchForm').onsubmit=e=>{e.preventDefault();load(true);};
   return {open(){
-   active=true;const leader=isLeader();$('mailDayPicker').hidden=$('mailDailyLeader').hidden=!leader;$('mailShowDoneBox').hidden=leader;$('mailDay').value=dayVN();$('mailShowDone').checked=false;clearInterval(dayTimer);dayTimer=setInterval(()=>{if(active&&listedDay!==dayVN()){if(isLeader()&&$('mailDay').value===listedDay)$('mailDay').value=dayVN();load(true);loadDaily();}},30000);loadDaily();$('mailImportPanel').hidden=!leader;$('mailOwnerHeader').hidden=!leader;$('mailNav').textContent=leader?'Kho mail':'Kho tài khoản';$('mailTitle').textContent=leader?'Kho mail':'Kho tài khoản của tôi';$('mailListTitle').textContent=leader?'Danh sách tài khoản đã giao':'Tài khoản được giao';$('mailSubtitle').textContent=leader?'Nhập CSV và giao tài khoản cho Member.':'';$('mailSubtitle').hidden=!leader;$('mailSearch').placeholder=leader?'Tìm email, mã hoặc tên Threads':'Tìm email';load(true);
+   active=true;const leader=isLeader();$('mailDayPicker').hidden=false;$('mailDailyLeader').hidden=!leader;$('mailShowDoneBox').hidden=leader;$('mailDay').max=dayVN();$('mailDay').value=dayVN();$('mailShowDone').checked=false;clearInterval(dayTimer);dayTimer=setInterval(()=>{if(active&&listedDay!==dayVN()){$('mailDay').max=dayVN();if($('mailDay').value===listedDay)$('mailDay').value=dayVN();load(true);loadDaily();}},30000);loadDaily();$('mailImportPanel').hidden=!leader;$('mailOwnerHeader').hidden=!leader;$('mailNav').textContent=leader?'Kho mail':'Kho tài khoản';$('mailTitle').textContent=leader?'Kho mail':'Kho tài khoản của tôi';$('mailListTitle').textContent=leader?'Danh sách tài khoản đã giao hôm nay':'Tài khoản được giao hôm nay';$('mailSubtitle').textContent=leader?'Nhập CSV và giao tài khoản cho Member.':'';$('mailSubtitle').hidden=!leader;$('mailSearch').placeholder=leader?'Tìm email, mã hoặc tên Threads':'Tìm email';load(true);
   },close(){active=false;clearInterval(dayTimer);dayTicket++;if($('mailErrorDialog').open)$('mailErrorDialog').close();generation++;listBusy=false;clearRows();$('mailMore').hidden=true;if(!importing)clearFile();}};
  }
  window.VoteMailVault={parseCsv,init};
