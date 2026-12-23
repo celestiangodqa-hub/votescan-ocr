@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const read=n=>readFileSync(new URL('../public/'+n,import.meta.url),'utf8');
 const delay=()=>new Promise(r=>setTimeout(r,20));
 async function eventually(fn){for(let i=0;i<100;i++){if(fn())return;await delay();}assert.ok(fn(),'Expected UI state not reached');}
-function createUI(role,loggedIn=true,globalMatches=[]){
+function createUI(role,loggedIn=true,globalMatches=[],ocrText=null){
  const dom=new JSDOM(read('index.html'),{url:'https://test.local/',runScripts:'outside-only'});
  const w=dom.window,d=w.document;const actions=[],uploads=[];
  w.URL.createObjectURL=()=> 'blob:test';w.URL.revokeObjectURL=()=>{};w.HTMLImageElement.prototype.decode=async()=>{};
@@ -22,7 +22,7 @@ function createUI(role,loggedIn=true,globalMatches=[]){
    case 'register':data={id:'new-user',code:'A7BC9D',threads:b.threads,role:'member',email:b.email,zalo:b.zalo};break;
    case 'leaderboard':data=[{ranking:1,threads:'@member',orders:3,votes:15},{ranking:2,threads:'@other',orders:1,votes:5}];break;
    case 'leader-summary':data=[{threads:'@member',role:'member',email:'m@example.com',zalo:'0912345678',orders:3,points:15,duplicate_orders:1,active:true}];break;
-   case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'}]:[];break;
+   case 'reviews':data=b.all?[{id:'review-id',threads:'@member',reason:'duplicate',order_id:'TEST001',image_ready:true,status:'pending',original_threads:'@other'},{id:'corrected-review',threads:'@member',reason:'ocr_error',order_id:'WrongCrop66',ocr_order_id:'#WrongFirst99',approved_order_id:'CorrectReal66',image_ready:true,status:'approved'}]:[];break;
    case 'mail-list':data={date:'2026-12-22',total:1,rows:[{id:'mail-id',email:'account@example.com',assignee:'@test',assignee_code:'K7TX9M',daily_status:'ready'}]};break;
    case 'mail-daily':data={date:b.day||testToday,today:testToday,rows:[{threads:'@test',code:'K7TX9M',done:1,errors:0,expected:5,proofs:3,pending:1,points:30,kpi_mail:(!b.day||b.day===testToday)?kpiTarget:5}]};break;
    case 'mail-kpi-set':if(role!=='leader')return {ok:false,status:403,json:async()=>({error:'Leader only'})};kpiTarget=b.target_mail;data={code:b.member_code,kpi_mail:kpiTarget,effective_from:testToday};break;
@@ -40,7 +40,7 @@ function createUI(role,loggedIn=true,globalMatches=[]){
   return {ok:true,status:200,json:async()=>({data})};
  };
  // Test double only: not shipped as OCR implementation. Actual extraction code receives recognized text.
- w.Tesseract={createWorker:async()=>({setParameters:async()=>{},recognize:async()=>({data:{text:'Thanh toán thành công\nTên CONGB\nSau bình chọn 172.250\nGói điểm 10\nMã đơn hàng #TEST001',confidence:92,blocks:[]}}),terminate:async()=>{}})};
+ w.Tesseract={createWorker:async()=>({setParameters:async()=>{},recognize:async()=>({data:{text:ocrText||'Thanh toán thành công\nTên CONGB\nSau bình chọn 172.250\nGói điểm 10\nMã đơn hàng #TEST001',confidence:92,blocks:[]}}),terminate:async()=>{}})};
  w.eval(read('mail-vault.js'));w.eval(read('portal.js'));w.eval(read('extract.js'));w.eval(read('duplicates.js'));w.eval(read('app.js'));
  return {dom,w,d,actions,uploads};
 }
@@ -61,7 +61,7 @@ test('leader screen: member dashboard and pending review visible',async()=>{
  const {dom,d}=createUI('leader');try{
   await eventually(()=>!d.getElementById('leaderNav').hidden);d.getElementById('leaderNav').click();
   await eventually(()=>d.getElementById('reviewRows').textContent.includes('Trùng mã'));
-  assert.equal(d.getElementById('leaderPoints').textContent,'15');assert.match(d.getElementById('reviewRows').textContent,/@other/);
+  assert.equal(d.getElementById('leaderPoints').textContent,'15');assert.match(d.getElementById('reviewRows').textContent,/@other/);assert.match(d.getElementById('reviewRows').textContent,/#CorrectReal66/);assert.doesNotMatch(d.getElementById('reviewRows').textContent,/WrongCrop66/);
  }finally{dom.window.close();}
 });
 
@@ -275,5 +275,24 @@ test('member sees own fixed mail KPI, remaining target and proof/vote equivalent
   assert.equal(d.getElementById('mailExpected').textContent,'5');
   assert.equal(d.getElementById('mailDailyLeader').hidden,true);assert.equal(d.querySelector('.kpi-form'),null);
   assert.ok(!actions.some(a=>a.action==='mail-kpi-set'));
+ }finally{dom.window.close();}
+});
+
+test('OCR repairs ó to 6 without changing legitimate o/O or case, and checks repaired ID globally',async()=>{
+ const raw='Thanh toán thành công\nTên CONGB\nSau bình chọn 172.250\nMã đơn hàng #AbóXoO';
+ const {dom,w,d,actions}=createUI('member',true,['Ab6XoO'],raw);
+ try{
+  for(const [input,key] of [['#AbóXoO','#Ab6XoO'],['#AbÓXoO','#Ab6XoO'],['#Abo\u0301XoO','#Ab6XoO'],['#AbOXoO','#AbOXoO']]){
+   const parsed=w.VoteExtract.extract('Mã đơn hàng '+input);
+   assert.equal(parsed.result.order_id,key);
+   assert.equal(w.VoteDuplicates.orderKey(input),key.slice(1));
+  }
+  assert.equal(w.VoteExtract.extract('Receipt ref #AbóXoO').result.order_id,'#Ab6XoO');
+  assert.equal(w.VoteDuplicates.orderKey('AbôXoO'),null);
+  await eventually(()=>!d.getElementById('scanView').hidden);
+  const input=d.getElementById('file');Object.defineProperty(input,'files',{value:[new w.File(['x'],'accented.png',{type:'image/png'})]});input.dispatchEvent(new w.Event('change'));
+  d.getElementById('scan').click();await eventually(()=>d.getElementById('globalDupCount').textContent==='1');
+  assert.deepEqual(actions.find(a=>a.action==='check-orders').codes,['Ab6XoO']);
+  assert.match(d.getElementById('batchRows').textContent,/#Ab6XoO/);
  }finally{dom.window.close();}
 });

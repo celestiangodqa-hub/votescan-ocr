@@ -221,6 +221,68 @@ test('database role, duplicate, fixed ten vote and review flow',async()=>{
  assert.equal((await db.query('select count(*)::int as n from public.vs_mail_kpi_history')).rows[0].n,2);
  await db.exec('set role service_role');assert.equal((await summaryFor(ids[1],dates.today))[0].kpi_mail,30);
  await db.exec('reset role');
+ // V2.7: reproduce a manual correction made BEFORE the migration.
+ await as(1);
+ const legacyWrong={...noPackage,request_id:req(70),order_id:'LEGACYWRONG',total_after_vote:null,proof_date:dates.yesterday};
+ const legacyReview=(await submitDated([legacyWrong]))[0];
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id=$1',[legacyReview.review_id]);
+ await as(0);
+ await db.query("select public.vs_review_decide($1,'approve','LEGACYRIGHT','CONGB',null,172260,null,'checked')",[legacyReview.review_id]);
+ await as(2);assert.deepEqual(await check(['LEGACYWRONG','LEGACYRIGHT']),['LEGACYRIGHT']);
+ await db.exec('reset role');
+ const priorVotes=(await db.query('select * from public.vs_votes order by order_id')).rows;
+ const migration27=fs.readFileSync(new URL('../sql/13_upgrade_v2.7_ocr_alias.sql',import.meta.url),'utf8');
+ await db.exec(migration27);await db.exec(migration27);
+ assert.deepEqual((await db.query('select * from public.vs_votes order by order_id')).rows,priorVotes);
+ for(const [raw,key] of [['#AbóXyZ','Ab6XyZ'],['AbO\u0301XyZ','Ab6XyZ'],['AbóXoO','Ab6XoO'],['AbôXyZ',null]]){
+  assert.equal((await db.query('select public.vs_ocr_order_key($1) as k',[raw])).rows[0].k,key);
+ }
+ await as(2);
+ assert.deepEqual(await check(['LEGACYWRONG','LEGACYRIGHT','legacywrong']),['LEGACYRIGHT','LEGACYWRONG']);
+ await assert.rejects(db.query("select public.vs_order_matches('LEGACYWRONG')"));
+ const legacyDuplicate=(await submitDated([{...noPackage,request_id:req(71),order_id:'LEGACYWRONG',proof_date:dates.today}]))[0];
+ assert.equal(legacyDuplicate.reason,'duplicate');assert.equal(legacyDuplicate.status,'review');
+ await db.exec('reset role');assert.equal((await db.query("select attempts from public.vs_duplicate_attempts where order_id='LEGACYRIGHT' and attempted_by=$1",[ids[2]])).rows[0].attempts,1);
+ await as(1);
+ const accented={...noPackage,request_id:req(72),order_id:'#JgalBóNew8',proof_date:dates.yesterday};
+ const repaired=(await submitDated([accented]))[0];assert.equal(repaired.status,'saved');assert.equal(repaired.order_id,'JgalB6New8');
+ await as(2);assert.deepEqual(await check(['JgalB6New8','JgalBoNew8','JgalB6New9']),['JgalB6New8']);
+ assert.equal((await submitDated([{...accented,order_id:'JgalBo\u0301New8',request_id:req(73)}]))[0].reason,'duplicate');
+ // Two OCR readings, different corrected order: alias both readings only after approval.
+ const wrong={...noPackage,request_id:req(74),order_id:'WrongCrop66',ocr_order_id:'#WrongFírst99',total_after_vote:null,proof_date:dates.earlier};
+ const nextWrong={...wrong,ocr_order_id:'#WrongFirst99'};
+ const pendingAlias=(await submitDated([nextWrong]))[0];assert.equal(pendingAlias.reason,'ocr_error');
+ assert.deepEqual(await check(['WrongCrop66','WrongFirst99']),[]);
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id in ($1,$2)',[pendingAlias.review_id,legacyDuplicate.review_id]);
+ await as(0);
+ await assert.rejects(db.query("select public.vs_review_decide($1,'approve','LEGACYWRONG','CONGB',null,172260,null,'')",[legacyDuplicate.review_id]),/ORDER_ALREADY_EXISTS/);
+ assert.equal((await db.query("select public.vs_review_decide($1,'approve','CorrectReal66','CONGB',null,172260,null,'') as a",[pendingAlias.review_id])).rows[0].a.credited_votes,10);
+ const list=(await db.query('select public.vs_reviews_list(true,0) as a')).rows[0].a;
+ const approvedAlias=list.find(r=>r.id===pendingAlias.review_id);
+ assert.equal(approvedAlias.approved_order_id,'CorrectReal66');assert.equal(approvedAlias.order_id,'WrongCrop66');assert.equal(approvedAlias.ocr_order_id,'#WrongFirst99');
+ assert.equal(list.find(r=>r.id===legacyDuplicate.review_id).original_threads,'@person1');
+ await as(1);
+ assert.deepEqual(await check(['CorrectReal66','WrongCrop66','WrongFirst99','wrongCrop66']),['CorrectReal66','WrongCrop66','WrongFirst99']);
+ for(const [i,order_id,ocr_order_id] of [[75,'WrongCrop66',null],[76,'WrongFirst99',null],[77,'UnseenCrop99','#WrongFirst99'],[78,'CorrectReal66',null]]){
+  const res=(await submitDated([{...noPackage,request_id:req(i),order_id,ocr_order_id,proof_date:dates.today}]))[0];
+  assert.equal(res.reason,'duplicate');assert.equal(res.status,'review');
+ }
+ await as(2);
+ const retry=(await submitDated([nextWrong]))[0];assert.equal(retry.status,'saved');assert.equal(retry.order_id,'CorrectReal66');assert.equal(retry.proof_date,dates.earlier);
+ await db.exec('reset role');assert.equal((await db.query("select count(*)::int as n from public.vs_votes where order_id in ('WrongCrop66','WrongFirst99','UnseenCrop99','CorrectReal66')")).rows[0].n,1);
+ assert.equal((await db.query("select attempts from public.vs_duplicate_attempts where order_id='CorrectReal66' and attempted_by=$1",[ids[1]])).rows[0].attempts,4);
+ // Ambiguous OCR can refer to two legitimate transactions, without choosing an owner.
+ await as(1);
+ const ambiguous=(await submitDated([{...noPackage,request_id:req(79),order_id:'WrongCrop66',proof_date:dates.today}]))[0];
+ await db.exec('reset role');await db.query('update public.vs_reviews set image_ready=true where id=$1',[ambiguous.review_id]);
+ await as(0);await db.query("select public.vs_review_decide($1,'approve','AnotherReal66','CONGB',null,172260,null,'checked')",[ambiguous.review_id]);
+ await as(2);assert.deepEqual(await check(['WrongCrop66']),['WrongCrop66']);
+ const uncertain=(await submitDated([{...noPackage,request_id:req(80),order_id:'WrongCrop66'}]))[0];
+ assert.equal(uncertain.reason,'duplicate');
+ await as(0);assert.equal((await db.query('select public.vs_reviews_list(true,0) as a')).rows[0].a.find(r=>r.id===uncertain.review_id).original_threads,null);
+ await db.exec('reset role');
+ assert.equal((await db.query("select count(*)::int as n from public.vs_votes where order_id in ('WrongCrop66','CorrectReal66','AnotherReal66')")).rows[0].n,2);
+ await db.exec('set role service_role');assert.equal((await summaryFor(ids[1],dates.today))[0].kpi_mail,30);await db.exec('reset role');
  console.log('PASS SQL: auto registration, distinct six-character codes, legacy leader code, rate limit, upgrade,  one-time invites, role checks, fixed credit 10, global duplicates, pending upload authorization, manual approve/reject, duplicate rejection, leaderboard, idempotency, privacy');
  await db.close();
 });

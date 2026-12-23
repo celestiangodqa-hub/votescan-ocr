@@ -56,20 +56,22 @@ function duplicateHint(d){
  d?.status==='unchecked'?'Chưa đối chiếu được kho chung. Kết quả sẽ được kiểm tra lại khi lưu.':
  d?.status==='saved'?'Proof này đã được hệ thống ghi nhận.':'';
 }
+function jobOrderKeys(j){return [...new Set([j.result?.order_id,j.originalOrder].map(VoteDuplicates.orderKey).filter(Boolean))];}
 async function checkGlobalOrders(scanJobs){
- const targets=scanJobs.filter(j=>j.state==='done'&&VoteDuplicates.orderKey(j.result?.order_id));
- const codes=[...new Set(targets.map(j=>VoteDuplicates.orderKey(j.result.order_id)))];
+ const targets=scanJobs.filter(j=>j.state==='done'&&jobOrderKeys(j).length);
+ const codes=[...new Set(targets.flatMap(jobOrderKeys))];
+ const used=new Set(),unavailable=new Set();
  let failed=false;
  for(let i=0;i<codes.length;i+=100){
   const chunk=codes.slice(i,i+100),scoped=new Set(chunk);
   try{
    const matches=await window.VotePortal.checkOrders(chunk);
    if(!Array.isArray(matches)||matches.some(c=>typeof c!=='string'||!scoped.has(c)))throw new Error('Dữ liệu đối chiếu không hợp lệ.');
-   const used=new Set(matches);
-   for(const j of targets){const key=VoteDuplicates.orderKey(j.result.order_id);if(scoped.has(key))j.globalStatus=used.has(key)?'used':'new';}
-  }catch(e){failed=true;for(const j of targets)if(scoped.has(VoteDuplicates.orderKey(j.result.order_id)))j.globalStatus='unchecked';}
-  render();
+   for(const c of matches)used.add(c);
+  }catch(e){failed=true;for(const c of chunk)unavailable.add(c);}
  }
+ for(const j of targets){const keys=jobOrderKeys(j);j.globalStatus=keys.some(c=>used.has(c))?'used':keys.some(c=>unavailable.has(c))?'unchecked':'new';}
+ render();
  if(failed)showError('Chưa đối chiếu được một số mã với kho chung. Khi bấm Lưu kết quả, database vẫn kiểm tra trùng toàn hệ thống. Bạn cũng có thể quét lại.');
  return !failed;
 }
@@ -189,14 +191,14 @@ $('saveAll').onclick=async()=>{
   const fresh=targets.filter(j=>!j.reviewId);
   for(let from=0;from<fresh.length;from+=100){
    const part=fresh.slice(from,from+100);
-   const payload=part.map(j=>({client_id:String(j.id),request_id:j.requestId,...(j.result||{}),proof_date:batchDate,confidence:Number.isFinite(j.confidence)?Math.round(j.confidence*100)/100:null,payment_success:j.success===true}));
+   const payload=part.map(j=>({client_id:String(j.id),request_id:j.requestId,...(j.result||{}),ocr_order_id:j.originalOrder||null,proof_date:batchDate,confidence:Number.isFinite(j.confidence)?Math.round(j.confidence*100)/100:null,payment_success:j.success===true}));
    const returned=await window.VotePortal.submit(payload);
    for(const r of returned){
     const j=part.find(x=>String(x.id)===r.client_id);if(!j)continue;
     j.proofDate=r.proof_date||batchDate;
-    if(r.status==='saved'){j.saveStatus='saved';counts.saved++;}
+    if(r.status==='saved'){if(r.order_id&&j.result)j.result.order_id='#'+r.order_id;j.saveStatus='saved';counts.saved++;}
     else if(r.status==='review'){j.reviewId=r.review_id;j.reviewReason=r.reason;if(r.image_ready){j.saveStatus='review';counts.review++;}else{j.saveStatus='upload_pending';await upload(j);}}
-    else if(['approved','rejected'].includes(r.status)){j.saveStatus=r.status;j.reviewId=r.review_id;j.reviewReason=r.reason;}
+    else if(['approved','rejected'].includes(r.status)){if(r.status==='approved'&&r.order_id&&j.result)j.result.order_id='#'+r.order_id;j.saveStatus=r.status;j.reviewId=r.review_id;j.reviewReason=r.reason;}
     else{j.saveStatus='invalid';counts.invalid++;}
    }
    render();
@@ -230,17 +232,20 @@ async function scanJob(worker,job,onDetail){
     await worker.setParameters({tessedit_pageseg_mode:7,tessedit_char_whitelist:'#ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'});
     const {data:idData}=await worker.recognize(idCrop(image,orderLine));
     const candidate=idData.text.trim().match(/^#?[A-Za-z0-9_-]{6,}$/)?.[0];
-    if(candidate && Math.abs(candidate.length-result.order_id.length)<=1){result.order_id=candidate;refined=idData.confidence;}
+    const candidateKey=VoteDuplicates.orderKey(candidate),mainKey=VoteDuplicates.orderKey(result.order_id);
+    // Don't let a second OCR pass undo the explicit ó→6 correction.
+    const repaired=parsed.rawOrder!==result.order_id;
+    if(candidateKey && mainKey && Math.abs(candidateKey.length-mainKey.length)<=1 && (!repaired||candidateKey===mainKey)){result.order_id=candidate;refined=idData.confidence;}
    }catch(e){console.warn('Không thể đọc lại mã đơn hàng:',e);}
   }
-  Object.assign(job,{state:'done',result,raw:data.text,confidence:data.confidence,elapsed:(performance.now()-start)/1000,success:parsed.success,refined});
+  Object.assign(job,{state:'done',result,originalOrder:parsed.rawOrder,raw:data.text,confidence:data.confidence,elapsed:(performance.now()-start)/1000,success:parsed.success,refined});
  }finally{URL.revokeObjectURL(url);image.removeAttribute('src');}
 }
 $('scan').onclick=async()=>{
  if(!jobs.length||busy)return;
  const scanJobs=jobs.filter(j=>!settled(j));if(!scanJobs.length){showError('Tất cả ảnh đã được lưu. Hãy thêm ảnh mới.');return;}
  showError('');setBusy(true);$('progressWrap').hidden=false;$('progress').value=0;displayProgress(0,'Đang chuẩn bị OCR…');
- for(const job of scanJobs){job.state='pending';delete job.saveStatus;delete job.result;delete job.raw;delete job.confidence;delete job.elapsed;delete job.error;delete job.refined;delete job.globalStatus;}
+ for(const job of scanJobs){job.state='pending';delete job.saveStatus;delete job.result;delete job.originalOrder;delete job.raw;delete job.confidence;delete job.elapsed;delete job.error;delete job.refined;delete job.globalStatus;}
  render();let worker,index=-1,detailMode=false;const total=scanJobs.length;
  try{
   if(!window.Tesseract)throw new Error('Không tải được thư viện OCR.');

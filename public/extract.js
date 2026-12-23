@@ -1,6 +1,9 @@
 (function(root){
   function fold(s){return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();}
+  // Only repair the accented glyph that cannot occur in an actual ASCII order ID.
+  function repairOrder(s){return typeof s==='string'?s.normalize('NFC').replace(/[óÓ]/g,'6'):s;}
   function extract(text){
+    text=text.normalize('NFC');
     const lines=text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
     const rules={
       artist:/^(?:ten(?:\s+(?:nghe si|ung vien))?|nghe si|artist|nominee|name|candidate)\s*[:：]?\s*(.*)$/i,
@@ -25,8 +28,10 @@
         break;
       }
     }
-    if(!result.order_id) result.order_id=text.match(/#[A-Za-z0-9_-]{6,}/)?.[0]||null;
-    return {result,labels,success: /thanh\s*toan\s*thanh\s*cong|payment\s*successful/i.test(fold(text))};
+    if(!result.order_id) result.order_id=text.match(/#\s*[\p{L}0-9][\p{L}0-9_-]{4,}/u)?.[0].replace(/\s/g,'')||null;
+    const rawOrder=result.order_id;
+    result.order_id=repairOrder(rawOrder);
+    return {result,labels,rawOrder,success: /thanh\s*toan\s*thanh\s*cong|payment\s*successful/i.test(fold(text))};
   }
-  root.VoteExtract={extract,fold}; if(typeof module!=='undefined')module.exports=root.VoteExtract;
+  root.VoteExtract={extract,fold,repairOrder}; if(typeof module!=='undefined')module.exports=root.VoteExtract;
 })(typeof globalThis!=='undefined'?globalThis:this);

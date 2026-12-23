@@ -102,6 +102,8 @@
   try{const rows=await api('leaderboard');$('rankingRows').replaceChildren();for(const r of rows)append('rankingRows',[r.ranking,r.threads,fmt(r.orders),fmt(r.votes)]);empty('rankingRows',4);$('rankingStatus').textContent=rows.length+' member · Các member bằng điểm đồng hạng.';}
   catch(e){$('rankingStatus').textContent=e.message;}finally{$('rankingRefresh').disabled=false;}
  }
+ function proofOrder(r){const code=r.approved_order_id||window.VoteDuplicates?.orderKey(r.order_id)||r.order_id;return code?'#'+code.replace(/^#\s*/,''):'—';}
+ function originalOrder(r){const code=r.ocr_order_id||r.order_id;return code?'#'+code.replace(/^#\s*/,''):'—';}
  async function loadReviews(all,reset){
   const k=all?'reviews':'myReviews',body=all?'reviewRows':'myReviewRows',status=all?'reviewStatus':'myReviewStatus',more=all?'reviewMore':'myReviewMore';
   if(reset){offsets[k]=0;$(body).replaceChildren();}
@@ -110,9 +112,9 @@
    const rows=await api('reviews',{all,offset:offsets[k]});
    for(const r of rows){
     if(all){
-     append(body,[r.threads,r.order_id?'#'+r.order_id:'—',r.proof_date,reviewReason[r.reason],r.original_threads,r.image_ready?'Đã lưu ảnh':'Chưa có ảnh',reviewState[r.status]]);
+     append(body,[r.threads,proofOrder(r),r.proof_date,reviewReason[r.reason],r.original_threads,r.image_ready?'Đã lưu ảnh':'Chưa có ảnh',reviewState[r.status]]);
      const td=document.createElement('td'),button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=r.status==='pending'?'Rà soát':'Xem';button.onclick=()=>openReview(r);td.append(button);$(body).lastElementChild.append(td);
-    }else append(body,[r.order_id?'#'+r.order_id:'—',r.proof_date,reviewReason[r.reason],r.image_ready?'Đã lưu ảnh':'Chưa tải xong',reviewState[r.status],r.approved_order_id?'#'+r.approved_order_id:'—',r.note]);
+    }else append(body,[proofOrder(r),r.proof_date,reviewReason[r.reason],r.image_ready?'Đã lưu ảnh':'Chưa tải xong',reviewState[r.status],originalOrder(r),r.note]);
    }
    offsets[k]+=rows.length;$(status).textContent='Đã tải '+offsets[k]+' hồ sơ';$(more).hidden=rows.length<100;empty(body,all?8:7);
   }catch(e){$(status).textContent=e.message;}finally{$(more).disabled=false;}
@@ -127,9 +129,9 @@
   }catch(e){if(currentReview===r)$('reviewImageStatus').textContent=e.message;}
  }
  function openReview(r){
-  currentReview=r;reviewImageLoaded=false;$('reviewIdentity').textContent=r.threads+' · '+reviewReason[r.reason]+' · '+reviewState[r.status];
+  currentReview=r;reviewImageLoaded=false;$('reviewIdentity').textContent=r.threads+' · '+reviewReason[r.reason]+' · '+reviewState[r.status]+(r.approved_order_id?' · Mã OCR ban đầu: '+originalOrder(r):'');
   $('reviewProofDate').textContent='Ngày tính vote: '+(r.proof_date||'—')+' · Nộp: '+date(r.created_at);
-  $('reviewOrder').value=r.approved_order_id||r.order_id||'';$('reviewArtist').value=r.artist||'';$('reviewTotal').value=r.total_after_vote??'';$('reviewTime').value=r.voted_at||'';$('reviewNote').value=r.note||'';$('reviewActionMessage').textContent='';
+  $('reviewOrder').value=r.approved_order_id||window.VoteDuplicates?.orderKey(r.order_id)||r.order_id||'';$('reviewArtist').value=r.artist||'';$('reviewTotal').value=r.total_after_vote??'';$('reviewTime').value=r.voted_at||'';$('reviewNote').value=r.note||'';$('reviewActionMessage').textContent='';
   for(const field of $('reviewForm').querySelectorAll('input,textarea'))field.disabled=r.status!=='pending';
   reviewButtons(false);$('reviewDialog').showModal();loadReviewImage();
  }

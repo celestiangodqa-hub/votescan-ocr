@@ -2,8 +2,8 @@
   'use strict';
   function orderKey(value){
     if(typeof value!=='string')return null;
-    const key=value.trim().replace(/^#\s*/,'').trim();
-    // Preserve case and all meaningful characters. Do not equate O/0 or I/l.
+    const key=value.normalize('NFC').replace(/[óÓ]/g,'6').trim().replace(/^#\s*/,'').trim();
+    // Preserve case and all meaningful characters. Only accented ó/Ó is repaired; never equate O/0 or I/l.
     return /^[A-Za-z0-9][A-Za-z0-9_-]{4,79}$/.test(key)?key:null;
   }
   function analyze(jobs){

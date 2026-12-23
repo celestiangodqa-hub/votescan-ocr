@@ -7,16 +7,16 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 - Member tự đăng ký bằng email, Threads, Zalo và mật khẩu (ít nhất 10 ký tự, tối đa 72 byte). Database tự sinh mã 6 ký tự duy nhất, tự đăng nhập và hiển thị mã để lưu lại; không cần mã mời. Leader dùng mã kích hoạt 16 ký tự do SQL cấp. Mã cũ 16 ký tự tiếp tục đăng nhập/kích hoạt; không thay đổi tài khoản hiện có. Không cho tự chọn role.
 - Tên hiển thị là Threads. Email là thông tin liên hệ tự khai; chưa có bước xác nhận quyền sở hữu email. Mật khẩu do Supabase Auth quản lý; không lưu mật khẩu rõ trong bảng ứng dụng.
 - Chọn nhiều ảnh, quét OCR, đối chiếu mã đơn rồi nhấn **Lưu kết quả**. Một proof có xác nhận thanh toán được OCR nhận diện, mã đúng định dạng, nghệ sĩ hợp lệ, không trùng mã toàn hệ thống sẽ được ghi nhận **+10 vote**. Bắt buộc nhận diện CONGB, có tổng điểm sau vote, mã đơn và dòng xác nhận thanh toán. Không trích xuất hoặc yêu cầu gói điểm; credit cố định 10.
-- Mã đơn phân biệt chữ hoa/thường; bỏ dấu # đầu mã và khoảng trắng ngoài mã. Thời gian giao dịch có thể trống nếu ảnh không hiển thị; thời gian gửi được lưu riêng theo server. Không có xác minh trực tiếp với Eventista: OCR và khai báo không chứng minh giao dịch thật.
-- Sau khi quét, giao diện đối chiếu qua RPC với toàn bộ mã đã được ghi nhận trong kho chung, không giới hạn thời gian/người nộp; không trả về thông tin người nộp cho Member. Chưa duyệt không giữ chỗ mã. Nếu kết nối lỗi, hiển thị chưa đối chiếu thay vì xác nhận không trùng. Kiểm tra sơ bộ không thay thế kiểm tra khi lưu. Database có khóa duy nhất mã đơn. Gửi lại cùng request không cộng điểm hai lần; ảnh khác cùng mã hoặc ảnh OCR lỗi tạo hồ sơ chờ duyệt, không cộng vote. Chỉ ảnh chờ duyệt được tải lên bucket private (giữ ảnh gốc tối đa 25 MiB, các định dạng thông dụng).
-- Leader xem ảnh, sửa dữ liệu và duyệt hoặc từ chối. Duyệt chỉ thành công nếu đã có ảnh và mã đơn sửa/nhập là duy nhất, nghệ sĩ CONGB và có tổng điểm sau vote; được +10 vote cho người nộp. Không cho phép leader đếm lại một mã đã được tính. Ảnh chờ duyệt đã xử lý vẫn giữ trong bucket phục vụ đối chiếu; chưa thiết lập tự động xóa. Leader nên xóa theo chính sách lưu giữ dữ liệu sau khi không còn cần.
+- Mã đơn phân biệt chữ hoa/thường; bỏ dấu # đầu mã và khoảng trắng ngoài mã. Chỉ tự sửa ký tự OCR ó/Ó thành số 6 (bao gồm dấu sắc dạng tổ hợp), không đổi chữ o/O thành số. Thời gian giao dịch có thể trống nếu ảnh không hiển thị; thời gian gửi được lưu riêng theo server. Không có xác minh trực tiếp với Eventista: OCR và khai báo không chứng minh giao dịch thật.
+- Sau khi quét, giao diện đối chiếu qua RPC với toàn bộ mã đã được ghi nhận trong kho chung, không giới hạn thời gian/người nộp. V2.7 đối chiếu mã chuẩn và các mã OCR của hồ sơ đã được Leader duyệt, kể cả hồ sơ cũ; không trả về thông tin người nộp cho Member. Chưa duyệt không giữ chỗ mã. Nếu kết nối lỗi, hiển thị chưa đối chiếu thay vì xác nhận không trùng. Kiểm tra sơ bộ không thay thế kiểm tra khi lưu. Database có khóa duy nhất mã đơn. Gửi lại cùng request không cộng điểm hai lần; ảnh khác cùng mã hoặc ảnh OCR lỗi tạo hồ sơ chờ duyệt, không cộng vote. Chỉ ảnh chờ duyệt được tải lên bucket private (giữ ảnh gốc tối đa 25 MiB, các định dạng thông dụng).
+- Leader xem ảnh, sửa dữ liệu và duyệt hoặc từ chối. Duyệt chỉ thành công nếu đã có ảnh và mã đơn sửa/nhập là duy nhất, nghệ sĩ CONGB và có tổng điểm sau vote; được +10 vote cho người nộp. Không cho phép leader đếm lại một mã đã được tính, kể cả mã OCR đã liên kết với mã chính thức. Nếu một mã OCR có nhiều kết quả sửa khác nhau, chuyển vào hàng chờ duyệt, không tự gán chủ sở hữu. Danh sách hồ sơ hiển thị mã chính thức sau duyệt; mã OCR gốc chỉ dùng để đối chiếu/audit. Ảnh chờ duyệt đã xử lý vẫn giữ trong bucket phục vụ đối chiếu; chưa thiết lập tự động xóa. Leader nên xóa theo chính sách lưu giữ dữ liệu sau khi không còn cần.
 - Member xem lịch sử cá nhân, hồ sơ cần duyệt và BXH. Leader xem tất cả thành viên, đơn đã lưu, lần nộp trùng, hàng chờ duyệt. BXH chỉ hiện member hoạt động, có tên Threads, số proof và vote, không hiển thị email/số Zalo. Cùng số vote thì đồng hạng.
 - Lỗi tải ảnh có nút Lưu kết quả để thử lại. Không đóng trang hoặc bỏ ảnh đang chờ tải; nếu chưa upload hoàn chỉnh, leader sẽ thấy hồ sơ chưa có ảnh.
 
 ## A. Tạo Supabase project mới
 
 1. Vào https://supabase.com/dashboard/ và tạo project mới, không chạy SQL trên database vote cũ.
-2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` , `sql/11_upgrade_v2.5_proof_date.sql` và `sql/12_upgrade_v2.6_mail_kpi.sql` theo thứ tự.
+2. Trong SQL Editor, mở New query, dán toàn bộ file `sql/01_setup.sql`, nhấn Run. Script tạo bảng, RPC, trigger Auth, ràng buộc unique và private bucket `votescan-reviews`. Chạy một lần trên project mới, sau đó chạy thêm `sql/10_upgrade_v2.4_no_package.sql` , `sql/11_upgrade_v2.5_proof_date.sql` , `sql/12_upgrade_v2.6_mail_kpi.sql` và `sql/13_upgrade_v2.7_ocr_alias.sql` theo thứ tự.
 3. Authentication → Settings / Sign In & Providers: tắt đăng ký công khai (Allow new users to sign up) và giữ Email provider bật. Website cho Member tự đăng ký qua API Vercel (Auth Admin), không dùng đăng ký trực tiếp Supabase. Email do member tự khai được admin-confirm; chưa xác minh quyền sở hữu. Có giới hạn cơ bản 20 lần đăng ký thành công/không thành công hợp lệ mỗi giờ theo IP băm HMAC; chưa có CAPTCHA, không ngăn bot phân tán.
 4. Tạo code trong SQL Editor:
    ```sql
@@ -31,15 +31,18 @@ Website kiểm tra minh chứng bình chọn với Supabase Auth, Supabase Postg
 
 ## A2. Nâng cấp Supabase đã cài bản V2
 
-**Nếu đã cài V2.5:** chạy `sql/12_upgrade_v2.6_mail_kpi.sql` trong SQL Editor rồi cập nhật code V2.6. KPI áp dụng từ ngày Leader đặt đến khi đổi, theo giờ Việt Nam. Không chạy migration 01–11 sau migration 12.
+**Nếu đã cài V2.6:** chạy `sql/13_upgrade_v2.7_ocr_alias.sql`, rồi cập nhật code V2.7. Migration có thể chạy lại và không reset dữ liệu. Nếu còn ở phiên bản trước, chạy phần migration còn thiếu theo thứ tự đến file 13. Không chạy lại migration cũ sau file 13.
 
-**Nếu đã cài V2.4:** chạy `sql/11_upgrade_v2.5_proof_date.sql` rồi chạy file 12 và cập nhật code V2.6. Giữ nguyên tất cả dữ liệu và giờ nộp cũ. Không chạy lại migration 01–10 sau file 11.
 
-**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi chạy file 11 và file 12 rồi cập nhật code V2.6. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
+**Nếu đã cài V2.5:** chạy `sql/12_upgrade_v2.6_mail_kpi.sql` trong SQL Editor rồi chạy file 13 và cập nhật code V2.7. KPI áp dụng từ ngày Leader đặt đến khi đổi, theo giờ Việt Nam. Không chạy migration 01–11 sau migration 12.
 
-**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và tiếp tục chạy file 11 và 12 trước khi cập nhật code V2.6. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3, V2.4, V2.5 và V2.6. Không đổi cấu hình Vercel.
+**Nếu đã cài V2.4:** chạy `sql/11_upgrade_v2.5_proof_date.sql` rồi chạy file 12, file 13 và cập nhật code V2.7. Giữ nguyên tất cả dữ liệu và giờ nộp cũ. Không chạy lại migration 01–10 sau file 11.
 
-Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09, 10, 11 và 12, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
+**Nếu đã cài V2.3:** chạy `sql/10_upgrade_v2.4_no_package.sql` rồi chạy file 11 và file 12 rồi chạy file 13 và cập nhật code V2.7. Không chạy lại các migration cũ sau file 10. Cột gói điểm lịch sử giữ nguyên, không còn hiển thị hoặc điền cho proof mới.
+
+**Nếu đã cài V2.2:** chạy `sql/09_upgrade_v2.3_global_check.sql` trong SQL Editor. Sau đó chạy `sql/10_upgrade_v2.4_no_package.sql` và tiếp tục chạy file 11, 12 và 13 trước khi cập nhật code V2.7. Nếu đang dùng V2.1, chạy nâng cấp V2.2 bên dưới trước, rồi chạy V2.3, V2.4, V2.5, V2.6 và V2.7. Không đổi cấu hình Vercel.
+
+Nếu đã cài V2.1: chỉ chạy **`sql/08_upgrade_v2.2.sql`** trong SQL Editor, tiếp theo 09, 10, 11, 12 và 13, trước khi cập nhật frontend/API. Script bao gồm sửa đăng ký, kho tài khoản, điều kiện proof và đối chiếu theo ngày. Có thể chạy lại an toàn; không xóa dữ liệu. Nếu đang dùng V2.0 chưa nâng cấp tự đăng ký, chạy `sql/03_upgrade_self_registration.sql` trước.
 
 Điểm đã ghi nhận trước nâng cấp giữ nguyên; proof được chấp nhận sau nâng cấp cộng 10 vote. Không tự cộng lại điểm của proof lịch sử. Leader duyệt proof lỗi cũ sau nâng cấp dùng luật mới.
 
@@ -122,3 +125,7 @@ npm test
 Test DB dùng PostgreSQL nhúng PGlite với mock schema Auth/Storage, chạy SQL thật; test giao diện dùng JSDOM và test doubles cho API/OCR để kiểm tra luồng điều phối (không phải xác thực thật, không phải kết quả OCR của hệ thống live). Chưa kiểm thử tích hợp Auth/Storage và kho mail thực tế trên Supabase của bạn vì chưa có project/kết nối mới. Không deploy đè Site demo cũ và không thay đổi GitHub/Vercel của bạn trực tiếp.
 
 OCR không phải xác thực giao dịch. Các trường OCR trên giao diện chỉ đọc; tuy nhiên người dùng có thể sửa dữ liệu phía client hoặc chỉnh sửa ảnh; để chống gian lận tuyệt đối cần xác minh mã với hệ thống bình chọn hoặc rà soát leader. Chưa có chức năng tự reset mật khẩu qua web; hỗ trợ thủ công qua Supabase Auth sau khi xác minh chủ tài khoản. Chưa có tự xóa ảnh hoặc hồi tố chỉnh sửa/xóa đơn đã chấp nhận; không nên xóa trực tiếp dữ liệu đã tính điểm nếu chưa có quy trình kiểm toán.
+
+### V2.7 — Giới hạn OCR và mã sửa thủ công
+
+Bản sửa không tự xóa/gộp đơn đã ghi nhận trước đây nếu từng bị cộng trùng. Kiểm tra dựa trên mã đơn, không phải hàm băm ảnh. Nếu OCR sinh mã sai hoàn toàn chưa từng thấy hoặc ảnh bị làm giả thì vẫn cần rà soát; sửa ó→6 không phải xác thực giao dịch. Mọi lần lưu và duyệt được tuần tự hóa bằng cùng khóa giao dịch DB để tránh tranh chấp giữa mã chính thức mới và mã OCR vừa được liên kết. Nếu một mã OCR đã liên kết với một đơn khác, hệ thống không tự cộng vote và Leader cần kiểm tra/chỉnh đúng mã thực tế.
